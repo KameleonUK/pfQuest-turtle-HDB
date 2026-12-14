@@ -334,13 +334,9 @@ SlashCmdList["PFQUESTNP"] = function(msg)
             .. ": needed=" .. tostring(GetCreatureIcon(unit) ~= nil)
             .. ", has a nameplate=" .. tostring(plate ~= nil)
             .. ", nameplate tracked=" .. tostring(known))
-    elseif msg == "on" or msg == "off" then
-        pfQuest_config["nameplatesEnabled"] = msg == "on" and "1" or "0"
-        ApplyNameplateSetting()
-        Print("nameplate icons " .. (msg == "on" and "enabled" or "disabled"))
     else
-        Print("nameplate icon commands: |cffffcc00/pfqnp on|r, |cffffcc00off|r, |cffffcc00debug|r, |cffffcc00scan|r, |cffffcc00inspect|r (point at a creature first)")
-        Print("icon size and position are in the pfQuest settings")
+        Print("nameplate icon commands: |cffffcc00/pfqnp debug|r, |cffffcc00scan|r, |cffffcc00inspect|r (point at a creature first)")
+        Print("the settings are in Game Menu > AddOn Options > pfQuest > Nameplates & Party (/db config)")
     end
 end
 

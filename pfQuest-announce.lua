@@ -201,57 +201,14 @@ local function SetupAnnounceCommands()
             table.insert(commandlist, word)
         end
 
-        local arg1local = commandlist[1] and string.lower(commandlist[1])
-        local arg2local = commandlist[2] and string.lower(commandlist[2])
-        local arg3local = commandlist[3] and string.lower(commandlist[3])
-
-        if arg1local == "announce" then
-            if arg2local == "finished" then
-                if arg3local == "on" then
-                    pfQuest_config["announceFinished"] = "1"
-                    DEFAULT_CHAT_FRAME:AddMessage("|cff33ffccpf|cffffffffQuest|r: Finished quest announcements enabled")
-                    return
-                elseif arg3local == "off" then
-                    pfQuest_config["announceFinished"] = "0"
-                    DEFAULT_CHAT_FRAME:AddMessage("|cff33ffccpf|cffffffffQuest|r: Finished quest announcements disabled")
-                    return
-                end
-            elseif arg2local == "remaining" then
-                if arg3local == "on" then
-                    pfQuest_config["announceRemaining"] = "1"
-                    DEFAULT_CHAT_FRAME:AddMessage("|cff33ffccpf|cffffffffQuest|r: Remaining quest announcements enabled")
-                    return
-                elseif arg3local == "off" then
-                    pfQuest_config["announceRemaining"] = "0"
-                    DEFAULT_CHAT_FRAME:AddMessage("|cff33ffccpf|cffffffffQuest|r: Remaining quest announcements disabled")
-                    return
-                end
-            elseif arg2local == "item" then
-                if arg3local == "on" then
-                    pfQuest_config["announceShowItem"] = "1"
-                    DEFAULT_CHAT_FRAME:AddMessage("|cff33ffccpf|cffffffffQuest|r: Item links in announcements enabled")
-                    return
-                elseif arg3local == "off" then
-                    pfQuest_config["announceShowItem"] = "0"
-                    DEFAULT_CHAT_FRAME:AddMessage("|cff33ffccpf|cffffffffQuest|r: Item links in announcements disabled")
-                    return
-                end
-            elseif arg2local == "test" then
-                local _, _, fakeMessage = string.find(input, "test%s+(.+)$")
-                if fakeMessage then
-                    OnQuestUpdate(fakeMessage, true)
-                else
-                    DEFAULT_CHAT_FRAME:AddMessage("|cff33ffccpf|cffffffffQuest|r: Usage: /pfdb announce test ItemName: 3/10")
-                end
-                return
-            elseif not arg2local then
-                DEFAULT_CHAT_FRAME:AddMessage("|cff33ffccpf|cffffffffQuest|r Announce commands:")
-                DEFAULT_CHAT_FRAME:AddMessage("  /pfdb announce finished on|off")
-                DEFAULT_CHAT_FRAME:AddMessage("  /pfdb announce remaining on|off")
-                DEFAULT_CHAT_FRAME:AddMessage("  /pfdb announce item on|off")
-                DEFAULT_CHAT_FRAME:AddMessage("  /pfdb announce test <ItemName>: <cur>/<total> - preview a progress popup, never sent to party")
-                return
+        if string.lower(commandlist[1] or "") == "announce" and string.lower(commandlist[2] or "") == "test" then
+            local _, _, fakeMessage = string.find(input, "%s[Tt][Ee][Ss][Tt]%s+(.+)$")
+            if fakeMessage then
+                OnQuestUpdate(fakeMessage, true)
+            else
+                DEFAULT_CHAT_FRAME:AddMessage("|cff33ffccpf|cffffffffQuest|r: Usage: /db announce test ItemName: 3/10")
             end
+            return
         end
 
         if currentHandler then
