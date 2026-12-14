@@ -111,14 +111,17 @@ pfQuest.route.arrow:SetScript("OnUpdate", function()
             wasDeadLastFrame = true
         end
 
-        -- A few older 1.12 client builds do not expose corpse map coordinates.
-        local cx, cy
-        if GetCorpseMapPosition then
-            cx, cy = GetCorpseMapPosition()
-        end
-        -- corpse coords are 0-1; ignore if invalid (0,0)
-        if cx and cy and (cx > 0 or cy > 0) then
-            local xplayer, yplayer = GetPlayerMapPosition("player")
+        -- Corpse and player positions are relative to the map being viewed. Keep
+        -- the last direction while another zone is browsed.
+        if pfMap.browsingOtherZone then return end
+
+        local cx, cy = GetCorpseMapPosition()
+        local xplayer, yplayer = GetPlayerMapPosition("player")
+        -- coords are 0-1; 0,0 means "not on this map" (e.g. inside an instance)
+        if cx and cy and (cx > 0 or cy > 0) and (xplayer > 0 or yplayer > 0) then
+            if (this.corpseTick or 0) > GetTime() then return end
+            this.corpseTick = GetTime() + 0.05
+
             local dx = (cx - xplayer) * 100 * 1.5
             local dy = (cy - yplayer) * 100
 
@@ -130,28 +133,59 @@ pfQuest.route.arrow:SetScript("OnUpdate", function()
             local angle = math.rad(dir) - pfQuestCompat.GetPlayerFacing()
 
             -- rotate the arrow model to point at corpse
-            -- Lua 5.0 (the 1.12 client) has no % operator.
+            -- Lua 5.0 (the 1.12 client) has no % operator, and math.mod keeps
+            -- the sign, so shift negative cells into range.
             local cell = math.mod(floor(angle / (2 * math.pi) * 108 + .5), 108)
+            if cell < 0 then cell = cell + 108 end
             local col = math.mod(cell, 9)
             local row = floor(cell / 9)
             this.model:SetTexCoord(
                 (col * 56) / 512, ((col + 1) * 56) / 512,
                 (row * 42) / 512, ((row + 1) * 42) / 512
             )
+            this.model:SetVertexColor(1, 1, 1)
+            this.model:SetAlpha(1)
+            this.texture:SetAlpha(0)
 
             this.title:SetText("Corpse")
             this.description:SetText("|cffff0000" .. corpseMessage .. "|r")
             this.distance:SetText("|cffaaaaaa" .. (pfQuest_Loc["Distance"] or "Distance") .. ": " .. string.format("%.1f", corpseDistance))
-
-            this:Show()
             return
         end
     else
         if wasDeadLastFrame then
             wasDeadLastFrame = false
             corpseMessage = ""
+            this:InvalidateTarget()
         end
     end
 
     if originalArrowOnUpdate then originalArrowOnUpdate() end
+end)
+
+-- A hidden frame gets no OnUpdate, so the arrow cannot show itself after a
+-- death without an active route. Watch from a separate frame while dead.
+local corpseWatcher = CreateFrame("Frame")
+corpseWatcher:Hide()
+corpseWatcher:RegisterEvent("PLAYER_ENTERING_WORLD")
+corpseWatcher:RegisterEvent("PLAYER_DEAD")
+corpseWatcher:RegisterEvent("PLAYER_ALIVE")
+corpseWatcher:RegisterEvent("PLAYER_UNGHOST")
+corpseWatcher:SetScript("OnEvent", function()
+    if UnitIsDead("player") or UnitIsGhost("player") then this:Show() else this:Hide() end
+end)
+corpseWatcher:SetScript("OnUpdate", function()
+    if (this.tick or 0) > GetTime() then return end
+    this.tick = GetTime() + 0.5
+    if not UnitIsDead("player") and not UnitIsGhost("player") then
+        this:Hide()
+        return
+    end
+    if pfQuest_config["arrow"] ~= "1" or pfQuest.route.arrow:IsShown() or pfMap.browsingOtherZone then return end
+
+    local cx, cy = GetCorpseMapPosition()
+    local px, py = GetPlayerMapPosition("player")
+    if cx and cy and (cx > 0 or cy > 0) and (px > 0 or py > 0) then
+        pfQuest.route.arrow:Show()
+    end
 end)

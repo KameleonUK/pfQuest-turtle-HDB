@@ -157,8 +157,6 @@ local function complete(history, qid)
   end
 end
 
--- Temporary workaround for a faction group translation error
-
 -- Add function to query for quest completion
 local query = CreateFrame("Frame")
 query:Hide()
