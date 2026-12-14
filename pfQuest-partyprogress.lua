@@ -1168,7 +1168,7 @@ local function ExtendPfQuestConfig()
     table.insert(pfQuest_defconfig, {
         text = "Party Quest Sharing",
         type = "header",
-        page = "features"
+        page = "nameplates"
     })
 
     table.insert(pfQuest_defconfig, {
@@ -1183,7 +1183,7 @@ local function ExtendPfQuestConfig()
         default = "0",
         type = "checkbox",
         config = "showPartyQuestPins",
-        tooltip = "This feature is still being tested. Party members' active quest objectives are shown as a separate colored marker on the map. Behavior may change or have rough edges."
+        tooltip = "As markers in a separate color"
     })
 
     table.insert(pfQuest_defconfig, {
@@ -1191,7 +1191,8 @@ local function ExtendPfQuestConfig()
         default = "0",
         type = "checkbox",
         config = "showPartyQuestPinsRoutable",
-        tooltip = "This feature is still being tested. When enabled, the navigation arrow can target a party member's quest objective marker, not just your own."
+        needs = "showPartyQuestPins",
+        tooltip = "The arrow can point to their markers too"
     })
 
     pfQuest_config["showPartyProgress"] = pfQuest_config["showPartyProgress"] or "1"
@@ -1255,3 +1256,5 @@ SlashCmdList["PFQUEREBUILD"] = function(msg)
         DEFAULT_CHAT_FRAME:AddMessage("|cff33ffccpfQuest-turtle:|r Quest mappings rebuilt.")
     end)
 end
+
+table.insert(pfQuestConfig.debugCommands, { "/pfqrebuild", "Rebuild and share the party's quest data" })

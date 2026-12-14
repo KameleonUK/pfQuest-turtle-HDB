@@ -266,11 +266,10 @@ local function ExtendPfQuestConfig()
     end
 
     if not found then
-        table.insert(pfQuest_defconfig, { text = "Nameplate Quest Icons", type = "header", page = "questing" })
+        table.insert(pfQuest_defconfig, { text = "Nameplate Quest Icons", type = "header", page = "nameplates" })
         table.insert(pfQuest_defconfig, { text = "Show Quest Icons on Nameplates", default = "1", type = "checkbox", config = "nameplatesEnabled" })
-        table.insert(pfQuest_defconfig, { text = "Icon Scale", default = "1", type = "text", config = "nameplateScale" })
-        table.insert(pfQuest_defconfig, { text = "Icon X Position", default = "-20", type = "text", config = "nameplateX" })
-        table.insert(pfQuest_defconfig, { text = "Icon Y Position", default = "-8", type = "text", config = "nameplateY" })
+        table.insert(pfQuest_defconfig, { text = "Icon Scale", default = "1", type = "slider", min = 0.5, max = 3, step = 0.1, config = "nameplateScale", needs = "nameplatesEnabled" })
+        table.insert(pfQuest_defconfig, { text = "Icon Position", type = "position", config = "nameplateX", default = "-20", yconfig = "nameplateY", ydefault = "-8", needs = "nameplatesEnabled" })
     end
 
     pfQuest_config["nameplatesEnabled"] = pfQuest_config["nameplatesEnabled"] or "1"
@@ -279,19 +278,8 @@ local function ExtendPfQuestConfig()
     pfQuest_config["nameplateY"] = pfQuest_config["nameplateY"] or "-8"
 end
 
-local function HookConfigWindow()
-    if pfQuestConfig then
-        local originalOnHide = pfQuestConfig:GetScript("OnHide")
-        pfQuestConfig:SetScript("OnHide", function()
-            if originalOnHide then
-                originalOnHide()
-            end
-            for _, icon in pairs(icons) do PlaceIcon(icon) end
-            ApplyNameplateSetting()
-            QueueObjectiveScan() -- the minimum drop chance may have changed
-        end)
-        pfQuestConfig.onToggle["nameplatesEnabled"] = ApplyNameplateSetting
-    end
+local function PlaceAllIcons()
+    for _, icon in pairs(icons) do PlaceIcon(icon) end
 end
 
 local initialized = false
@@ -299,7 +287,11 @@ local function InitializeNameplates()
     if initialized or not pfQuest_defconfig or not pfQuest_config then return end
     initialized = true
     ExtendPfQuestConfig()
-    HookConfigWindow()
+    pfQuestConfig.onChange["nameplatesEnabled"] = ApplyNameplateSetting
+    pfQuestConfig.onChange["nameplateScale"] = PlaceAllIcons
+    pfQuestConfig.onChange["nameplateX"] = PlaceAllIcons
+    pfQuestConfig.onChange["nameplateY"] = PlaceAllIcons
+    pfQuestConfig.onChange["mindropchance"] = QueueObjectiveScan
     ApplyNameplateSetting()
 end
 local configExtenderFrame = CreateFrame("Frame")
@@ -351,3 +343,5 @@ SlashCmdList["PFQUESTNP"] = function(msg)
         Print("icon size and position are in the pfQuest settings")
     end
 end
+
+table.insert(pfQuestConfig.debugCommands, { "/pfqnp", "Nameplate icons: debug, scan, inspect" })

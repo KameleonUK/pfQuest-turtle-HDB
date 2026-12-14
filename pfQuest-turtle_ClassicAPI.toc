@@ -20,7 +20,6 @@ patchtable.lua
 pfQuest-trees.lua
 
 pfquest-arrow.lua
-pfQuest-config.lua
 pfQuest-worldmap.lua
 pfQuest-lootpanel.lua
 pfquest-questlog.lua
@@ -28,6 +27,5 @@ pfQuest-updater.lua
 pfQuest-nameplates.lua
 pfQuest-announce.lua
 pfQuest-partyprogress.lua
-pfQuest-config-resize.lua
 
 changelog-data.lua

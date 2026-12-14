@@ -574,7 +574,7 @@ local function ExtendPfQuestConfig()
   table.insert(pfQuest_defconfig, {
     text = "Rare Loot Window",
     type = "header",
-    page = "features"
+    page = "nameplates"
   })
 
   table.insert(pfQuest_defconfig, {
@@ -683,3 +683,5 @@ local configExtenderFrame = CreateFrame("Frame")
 configExtenderFrame:RegisterEvent("VARIABLES_LOADED")
 configExtenderFrame:SetScript("OnEvent", ExtendPfQuestConfig)
 if pfQuest_defconfig and pfQuest_config then ExtendPfQuestConfig() end
+
+table.insert(pfQuestConfig.debugCommands, { "/pflooticons", "Item icons of the rare loot window" })

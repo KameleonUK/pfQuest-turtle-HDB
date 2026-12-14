@@ -1402,15 +1402,15 @@ local function ExtendPfQuestConfig()
 
     table.insert(pfQuest_defconfig, { text = "Continent Map", type = "header", page = "map" })
     table.insert(pfQuest_defconfig, { text = "Display Continent Pins", default = "1", type = "checkbox", config = "continentPins" })
-    table.insert(pfQuest_defconfig, { text = "Require Ctrl+Click for Continent Pin Interaction", default = "1", type = "checkbox", config = "continentClickThrough" })
-    table.insert(pfQuest_defconfig, { text = "Continent Node Size", default = "12", type = "text", config = "continentNodeSize" })
-    table.insert(pfQuest_defconfig, { text = "Continent Utility Node Size", default = "14", type = "text", config = "continentUtilityNodeSize" })
+    table.insert(pfQuest_defconfig, { text = "Require Ctrl+Click for Continent Pin Interaction", default = "1", type = "checkbox", config = "continentClickThrough", needs = "continentPins" })
+    table.insert(pfQuest_defconfig, { text = "Continent Node Size", default = "12", type = "slider", min = 4, max = 32, step = 1, needs = "continentPins", config = "continentNodeSize" })
+    table.insert(pfQuest_defconfig, { text = "Continent Utility Node Size", default = "14", type = "slider", min = 4, max = 32, step = 1, needs = "continentPins", config = "continentUtilityNodeSize" })
 
-    table.insert(pfQuest_defconfig, { text = "Quest Filters", type = "header", page = "map" })
-    table.insert(pfQuest_defconfig, { text = "Hide Chicken Quests (CLUCK!)", default = "1", type = "checkbox", config = "hideChickenQuests", tooltip = "CLUCK! is marked repeatable. To show it, also enable Display Repeatable Quests. Level and quest requirements still apply." })
-    table.insert(pfQuest_defconfig, { text = "Hide Felwood Corrupted Flowers", default = "1", type = "checkbox", config = "hideFelwoodFlowers", tooltip = "Unhiding this category does not override other quest filters. Enable Display Repeatable Quests to see its repeatable quests; level and quest requirements still apply." })
-    table.insert(pfQuest_defconfig, { text = "Hide PvP/Battleground Quests", default = "1", type = "checkbox", config = "hidePvPQuests", tooltip = "Unhiding this category does not override other quest filters. Enable Display Repeatable Quests to see its repeatable quests; level and quest requirements still apply." })
-    table.insert(pfQuest_defconfig, { text = "Hide Cloth Donation Quests", default = "0", type = "checkbox", config = "hideDonationQuests", tooltip = "Unhiding this category does not override other quest filters. Enable Display Repeatable Quests to see its repeatable quests; level and quest requirements still apply." })
+    table.insert(pfQuest_defconfig, { text = "Hidden Quests", type = "header", page = "markers" })
+    table.insert(pfQuest_defconfig, { text = "Hide Chicken Quests (CLUCK!)", default = "1", type = "checkbox", config = "hideChickenQuests" })
+    table.insert(pfQuest_defconfig, { text = "Hide Felwood Corrupted Flowers", default = "1", type = "checkbox", config = "hideFelwoodFlowers" })
+    table.insert(pfQuest_defconfig, { text = "Hide PvP/Battleground Quests", default = "1", type = "checkbox", config = "hidePvPQuests" })
+    table.insert(pfQuest_defconfig, { text = "Hide Cloth Donation Quests", default = "0", type = "checkbox", config = "hideDonationQuests", note = "These only hide quests. Showing a repeatable quest also needs Display Repeatable Quests on the Quest Markers page." })
 
     pfQuest_config["continentPins"] = pfQuest_config["continentPins"] or "1"
     -- Existing installs defaulted to direct pin clicks. Migrate once so dense

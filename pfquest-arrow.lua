@@ -22,7 +22,11 @@ local function ExtendPfQuestConfig()
     {
         text = "Arrow Scale",
         default = "1.0",
-        type = "text",
+        type = "slider",
+        min = 0.5,
+        max = 3,
+        step = 0.1,
+        needs = "arrow",
         config = "arrowscale",
     })
 
@@ -35,6 +39,8 @@ local configExtenderFrame = CreateFrame("Frame")
 configExtenderFrame:RegisterEvent("VARIABLES_LOADED")
 configExtenderFrame:SetScript("OnEvent", function()
     ExtendPfQuestConfig()
+    ResizeArrow()
+    pfQuestConfig.onChange["arrowscale"] = ResizeArrow
 end)
 if pfQuest_defconfig and pfQuest_config then ExtendPfQuestConfig() end
 

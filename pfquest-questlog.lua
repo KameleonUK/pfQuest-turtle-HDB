@@ -12,7 +12,7 @@ local function ExtendPfQuestConfig()
         {
             text = "Quest Log Automation",
             type = "header",
-            page = "questing"
+            page = "automation"
         }
     )
 
@@ -21,15 +21,17 @@ local function ExtendPfQuestConfig()
         text = "Automatically accept and complete quests",
         default = "0",
         type = "checkbox",
-        config = "autoQuests"
+        config = "autoQuests",
+        note = "Also accepts every quest that a party member shares, and joins escorts they start. Hold Shift to do it yourself. Choosing a reward, paying gold and donating cloth are always left to you."
     })
 
     table.insert(pfQuest_defconfig,
     {
         text = "Skip accepting low level quests",
-        default = "0",
+        default = "1",
         type = "checkbox",
-        config = "autoQuestsSkipLowLevel"
+        config = "autoQuestsSkipLowLevel",
+        needs = "autoQuests"
     })
 
     if not pfQuest_config["autoQuests"] then
@@ -413,3 +415,5 @@ questLogFrame:SetScript("OnEvent", function()
         end
     end
 end)
+
+table.insert(pfQuestConfig.debugCommands, { "/hdbauto", "Explain automatic questing in chat" })

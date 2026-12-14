@@ -172,10 +172,10 @@ local function ExtendPfQuestConfig()
         return true
     end
 
-    table.insert(pfQuest_defconfig, { text = "Quest Announcements", type = "header", page = "questing" })
+    table.insert(pfQuest_defconfig, { text = "Quest Announcements", type = "header", page = "automation" })
     table.insert(pfQuest_defconfig, { text = "Announce Finished Quest Objectives", default = "0", type = "checkbox", config = "announceFinished" })
     table.insert(pfQuest_defconfig, { text = "Announce Remaining Quest Objectives", default = "0", type = "checkbox", config = "announceRemaining" })
-    table.insert(pfQuest_defconfig, { text = "Show Item Link in Finished Announcement", default = "1", type = "checkbox", config = "announceShowItem" })
+    table.insert(pfQuest_defconfig, { text = "Show Item Link in Finished Announcement", default = "1", type = "checkbox", config = "announceShowItem", needs = "announceFinished" })
 
     pfQuest_config["announceFinished"] = pfQuest_config["announceFinished"] or "0"
     pfQuest_config["announceRemaining"] = pfQuest_config["announceRemaining"] or "0"
@@ -273,3 +273,5 @@ commandSetupFrame:SetScript("OnEvent", function()
         end
     end)
 end)
+
+table.insert(pfQuestConfig.debugCommands, { "/db announce test <item>: 3/10", "Preview a progress message" })
