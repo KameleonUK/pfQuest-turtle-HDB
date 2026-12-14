@@ -492,6 +492,8 @@ local function StoreRemoteQuestProgress(sender, targetName, questTitle, objectiv
 
     data.objective, data.current, data.total = objectiveText, current, total
     data.questId, data.targetId, data.targetType = questId, targetId, targetType
+    data.targetIDs = data.targetIDs or {}
+    data.targetIDs[tostring(targetType) .. ":" .. tostring(targetId)] = true
 
     -- Each matching HDB pin is a distinct physical spawn point of this target
     -- (mirroring how AddPin in hdb_adapter.lua calls pfMap:AddNode once per
@@ -899,17 +901,24 @@ local function GetClassColor(playerName)
     return {1.0, 1.0, 1.0}
 end
 
-local function BuildQuestGroups(matchedKey)
+-- Does this party entry belong to the creature ("U:<ID>")? Different creatures
+-- can share a name.
+local function IsEntryForTarget(data, targetIDKey)
+    return not targetIDKey or not data.targetIDs or data.targetIDs[targetIDKey] or false
+end
+
+local function BuildQuestGroups(matchedKey, targetIDKey)
     local questGroups = {}
 
     local localPlayerName = UnitName("player")
     for playerName, targets in pairs(partyQuestData) do
         if CanonicalPlayerName(playerName) ~= CanonicalPlayerName(localPlayerName) and targets[matchedKey] then
             for _, data in ipairs(targets[matchedKey]) do
-                questGroups[data.quest] = questGroups[data.quest] or {}
+                local matches = IsEntryForTarget(data, targetIDKey)
+                if matches then questGroups[data.quest] = questGroups[data.quest] or {} end
 
-                local isDuplicate = false
-                for _, existing in ipairs(questGroups[data.quest]) do
+                local isDuplicate = not matches
+                for _, existing in ipairs(matches and questGroups[data.quest] or {}) do
                     if existing.player == playerName and existing.objective == data.objective then
                         existing.current = data.current
                         existing.total = data.total
@@ -975,16 +984,11 @@ local function HookGameTooltip()
         local featureEnabled = pfQuest_config and pfQuest_config["showPartyProgress"] == "1"
         if not featureEnabled then return end
 
-        local hasData = false
-        for _, targets in pairs(partyQuestData) do
-            if targets[unitName] then
-                hasData = true
-                break
-            end
-        end
-        if not hasData then return end
+        local creatureID = UnitCreatureID("mouseover")
+        local questGroups = BuildQuestGroups(unitName, creatureID and "U:" .. creatureID)
+        if not next(questGroups) then return end
 
-        AddQuestGroupLines(GameTooltip, BuildQuestGroups(unitName), function(questName)
+        AddQuestGroupLines(GameTooltip, questGroups, function(questName)
             for qid = 1, 40 do -- includes quests under collapsed headers
                 if pfQuestCompat.GetQuestLogTitle(qid) == questName then
                     return true

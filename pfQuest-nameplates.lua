@@ -1,540 +1,258 @@
 if PFQUESTTURTLE_CLASSICAPI_MISSING then return end
-local questObjectives = {}
-local nameplateFrames = {}
-local iconFrames = {}
-local unusedIconFrames = {}
-local frameCount = 0
-
+-- Quest icons on nameplates: a sword for creatures to kill, a bag for creatures
+-- that drop a needed item. Creatures are recognised by ID, so shortened names
+-- and different creatures sharing a name don't matter.
 local ICON_SIZE = 16
 local SWORD_ICON = "Interface\\AddOns\\pfQuest-turtle\\img\\slay"
 local BAG_ICON = "Interface\\AddOns\\pfQuest-turtle\\img\\loot"
-local NAMEPLATE_BORDER = "Interface\\Tooltips\\Nameplate-Border"
-local NAME_REGION_INDEX = 3
-local objectiveScanGeneration = 0
-local UpdateAllNameplates
+local MAX_PLATE_TOKENS = 200
+
+local questCreatures = {} -- creature ID -> icon
+local plates = {}         -- "nameplateN" -> nameplate frame
+local icons = {}          -- "nameplateN" -> icon frame
+local unusedIcons = {}
+local iconCount = 0
+local active = false
+local scanGeneration = 0
+
+local function Print(text)
+    DEFAULT_CHAT_FRAME:AddMessage("|cff33ffccpfQuest-turtle:|r " .. text)
+end
+
+local function PlaceIcon(icon)
+    local size = ICON_SIZE * (tonumber(pfQuest_config["nameplateScale"]) or 1)
+    icon:SetWidth(size)
+    icon:SetHeight(size)
+    icon:ClearAllPoints()
+    icon:SetPoint("LEFT", tonumber(pfQuest_config["nameplateX"]) or -20, tonumber(pfQuest_config["nameplateY"]) or -8)
+end
+
+local function ReleaseIcon(unit)
+    local icon = icons[unit]
+    if not icon then return end
+    icons[unit] = nil
+    icon:Hide()
+    table.insert(unusedIcons, icon)
+end
+
+local function GetCreatureIcon(unit)
+    -- A tamed creature keeps its ID
+    if UnitPlayerControlled(unit) then return nil end
+    local id = UnitCreatureID(unit)
+    return id and questCreatures[id]
+end
+
+local function UpdatePlate(unit)
+    local plate = plates[unit]
+    local texture = plate and GetCreatureIcon(unit)
+    if not texture then
+        ReleaseIcon(unit)
+        return
+    end
+
+    local icon = icons[unit]
+    if not icon then
+        icon = table.remove(unusedIcons)
+        if not icon then
+            icon = CreateFrame("Frame")
+            icon.Icon = icon:CreateTexture(nil, "ARTWORK")
+            icon.Icon:SetAllPoints(icon)
+            iconCount = iconCount + 1
+        end
+        icons[unit] = icon
+        icon:SetParent(plate)
+        -- Quest decorations belong below ordinary windows and dropdown menus.
+        icon:SetFrameStrata("BACKGROUND")
+        icon:SetFrameLevel(plate:GetFrameLevel() + 5)
+        icon:EnableMouse(false)
+        PlaceIcon(icon)
+    end
+    icon.Icon:SetTexture(texture)
+
+    -- World-space nameplates can render over a windowed world map even when
+    -- their icons use a lower frame level.
+    if WorldMapFrame and WorldMapFrame:IsShown() then
+        icon:Hide()
+    else
+        icon:Show()
+    end
+end
+
+local function UpdateAllPlates()
+    for unit in pairs(plates) do UpdatePlate(unit) end
+end
+
+local function RemovePlate(unit)
+    plates[unit] = nil
+    ReleaseIcon(unit)
+end
+
+local function AddPlate(unit, isRetry)
+    local plate = C_NamePlate.GetNamePlateForUnit(unit)
+    ReleaseIcon(unit)
+    plates[unit] = plate
+    if plate then
+        UpdatePlate(unit)
+    elseif not isRetry then
+        C_Timer.After(0.2, function()
+            if active and not plates[unit] and UnitExists(unit) then AddPlate(unit, true) end
+        end)
+    end
+end
+
+-- The events report every change; this covers plates that were there before we
+-- listened.
+local function SyncPlates()
+    for index = 1, MAX_PLATE_TOKENS do
+        local unit = "nameplate" .. index
+        if UnitExists(unit) then
+            AddPlate(unit)
+        elseif plates[unit] then
+            RemovePlate(unit)
+        end
+    end
+end
 
 -- As on the map, an unknown or zero chance is not filtered out: those are
 -- often scripted drops.
 local function MeetsDropThreshold(chance)
     chance = tonumber(chance) or 0
-    return chance <= 0 or chance >= (tonumber(pfQuest_config and pfQuest_config.mindropchance) or 0)
+    return chance <= 0 or chance >= (tonumber(pfQuest_config["mindropchance"]) or 0)
 end
 
+-- Finds the creatures that unfinished objectives need. Returns the number of
+-- quest-log rows whose quest ID isn't known yet.
 local function ScanQuestObjectives()
-    questObjectives = {}
+    scanGeneration = scanGeneration + 1
+    if not active or not pfQuestHearthDB then return 0 end
 
-    -- Disabling icons must also disable database/objective work, not just drawing.
-    if pfQuest_config and pfQuest_config["nameplatesEnabled"] == "0" then return 0 end
-    objectiveScanGeneration = objectiveScanGeneration + 1
-    local generation = objectiveScanGeneration
-
-    if not pfDB or not pfDB["quests"] or not pfDB["quests"]["data"] then
-        return 0
-    end
-
-    if not pfDB["quests"]["enUS"] or not pfDatabase then
-        return 0
-    end
-
-    local activeQuests = {}
-    local unresolvedRows = 0
+    local generation = scanGeneration
+    local creatures = {}
+    local quests = {}
+    local pending, unresolvedRows = 0, 0
     for _, quest in ipairs((pfDatabase:GetQuestLogRows())) do
-        if not quest.complete then
-            if quest.id then
-                activeQuests[quest.id] = {}
-                for i = 1, tonumber(GetNumQuestLeaderBoards(quest.row)) or 0 do
-                    local objective = pfDatabase:GetQuestLogObjective(i, quest.row)
-                    if objective and not objective.done then
-                        -- used by the Lua database search below
-                        objective.objective = objective.name
-                        table.insert(activeQuests[quest.id], objective)
-                    end
+        if not quest.complete and not quest.id then
+            unresolvedRows = unresolvedRows + 1
+        elseif not quest.complete then
+            local objectives = {}
+            for i = 1, tonumber(GetNumQuestLeaderBoards(quest.row)) or 0 do
+                local objective = pfDatabase:GetQuestLogObjective(i, quest.row)
+                if objective and not objective.done and objective.current < objective.total then
+                    table.insert(objectives, objective)
+                    -- The game's own ID, in case the database lacks the creature
+                    if objective.kind == "U" and objective.id then creatures[objective.id] = SWORD_ICON end
                 end
-            else
-                unresolvedRows = unresolvedRows + 1
+            end
+            if table.getn(objectives) > 0 then
+                quests[quest.id] = objectives
+                pending = pending + 1
             end
         end
     end
 
-    if pfQuestHearthDB and type(pfQuestHearthDB.GetQuestObjectiveSummaryAsync or pfQuestHearthDB.GetQuestTargetsAsync) == "function" then
-        local pending = 0
-        for _ in pairs(activeQuests) do pending = pending + 1 end
-        if pending == 0 then return unresolvedRows end
-
-        for questId, activeObjectives in pairs(activeQuests) do
-            local currentQuestId = questId
-            local currentObjectives = activeObjectives
-            local GetObjectives = pfQuestHearthDB.GetQuestObjectiveSummaryAsync or pfQuestHearthDB.GetQuestTargetsAsync
-            GetObjectives(pfQuestHearthDB, currentQuestId, function(records, err)
-                if generation ~= objectiveScanGeneration then return end
-                if not err and records then
-                    for _, target in ipairs(records) do
-                        if target.phase == "obj" and target.targetKind == "U" and target.title then
-                            for _, activeObj in ipairs(currentObjectives) do
-                                if activeObj.current < activeObj.total
-                                  and pfDatabase:ObjectiveMatchesTarget(activeObj, target) then
-                                    if target.originKind ~= "I" then
-                                        questObjectives[target.title] = SWORD_ICON
-                                    elseif MeetsDropThreshold(target.chance) then
-                                        questObjectives[target.title] = BAG_ICON
-                                    end
-                                end
-                            end
-                        end
-                    end
-                end
-                pending = pending - 1
-                if pending == 0 and UpdateAllNameplates then UpdateAllNameplates() end
-            end)
-        end
-        if pending == 0 and UpdateAllNameplates then UpdateAllNameplates() end
-        return unresolvedRows
+    -- Swap the finished list in, so icons don't blink while it is being built
+    local function Finish()
+        questCreatures = creatures
+        UpdateAllPlates()
     end
+    if pending == 0 then Finish() end
 
-    -- Only inspect active quest IDs. The former title-based full database scan
-    -- ran thousands of records for every QUEST_LOG_UPDATE and also mixed up
-    -- unrelated stages that share a title.
-    for questId, activeObjectives in pairs(activeQuests) do
-            local questData = pfDB["quests"]["data"][questId]
-            if questData and questData["obj"] then
-                if questData["obj"]["U"] then
-                    for _, unitId in pairs(questData["obj"]["U"]) do
-                        if pfDB["units"] and pfDB["units"]["enUS"] and pfDB["units"]["enUS"][unitId] then
-                            local targetName = pfDB["units"]["enUS"][unitId]
-
-                            for _, activeObj in ipairs(activeObjectives) do
-                                if type(activeObj) == "table" and type(activeObj.objective) == "string" then
-                                    local objNameBase = string.gsub(activeObj.objective, " slain$", "")
-                                    objNameBase = string.gsub(objNameBase, " killed$", "")
-                                    if objNameBase == targetName and
-                                       (activeObj.current or 0) < (activeObj.total or 0) then
-                                        questObjectives[targetName] = SWORD_ICON
-                                    end
-                                end
+    for questID, questObjectives in pairs(quests) do
+        local objectives = questObjectives
+        pfQuestHearthDB:GetQuestObjectiveSummaryAsync(questID, function(targets, err)
+            if generation ~= scanGeneration then return end
+            for _, target in ipairs(not err and targets or {}) do
+                local id = target.targetKind == "U" and target.phase == "obj" and tonumber(target.targetID)
+                if id then
+                    for _, objective in ipairs(objectives) do
+                        if pfDatabase:ObjectiveMatchesTarget(objective, target) then
+                            if target.originKind ~= "I" then
+                                creatures[id] = SWORD_ICON
+                            elseif not creatures[id] and MeetsDropThreshold(target.chance) then
+                                creatures[id] = BAG_ICON
                             end
                         end
                     end
                 end
-
-                if questData["obj"]["I"] then
-                    for _, itemId in pairs(questData["obj"]["I"]) do
-                        local itemName = nil
-                        if pfDB["items"] and pfDB["items"]["enUS"] and pfDB["items"]["enUS"][itemId] then
-                            itemName = pfDB["items"]["enUS"][itemId]
-                        end
-
-                        if pfDB["items"] and pfDB["items"]["data"] and pfDB["items"]["data"][itemId] then
-                            local itemData = pfDB["items"]["data"][itemId]
-
-                            if itemData["U"] then
-                                for unitId, dropRate in pairs(itemData["U"]) do
-                                    if MeetsDropThreshold(dropRate) and pfDB["units"] and pfDB["units"]["enUS"] and pfDB["units"]["enUS"][unitId] then
-                                        local npcName = pfDB["units"]["enUS"][unitId]
-
-                                        for _, activeObj in ipairs(activeObjectives) do
-                                            if type(activeObj) == "table" and type(activeObj.objective) == "string" and
-                                               itemName and string.find(activeObj.objective, itemName, 1, true) then
-                                                if (activeObj.current or 0) < (activeObj.total or 0) then
-                                                    questObjectives[npcName] = BAG_ICON
-                                                end
-                                            end
-                                        end
-                                    end
-                                end
-                            end
-                        end
-                    end
-                end
-	            end
+            end
+            pending = pending - 1
+            if pending == 0 then Finish() end
+        end)
     end
     return unresolvedRows
 end
 
-local function IsNameplate(frame)
-    if not frame then return false end
-
-    if frame.nameplate or frame.UnitFrame or frame.extended or frame.aloftData or frame.kui then
-        return true
-    end
-
-    if frame:GetObjectType() ~= "Button" then return false end
-
-    local borderRegion = frame:GetRegions()
-    if borderRegion and borderRegion.GetObjectType and borderRegion:GetObjectType() == "Texture" then
-        local texture = borderRegion:GetTexture()
-        if texture == NAMEPLATE_BORDER then
-            return true
-        end
-
-        if texture == "" or texture == nil then
-            local nameRegion = ({ frame:GetRegions() })[NAME_REGION_INDEX]
-            if nameRegion and nameRegion.GetObjectType and nameRegion:GetObjectType() == "FontString" then
-                return true
-            end
-        end
-    end
-
-    return false
-end
-
-local function GetNameplateNameText(frame)
-    -- pfUI disables the original Blizzard regions and renders the live unit
-    -- name on its own overlay. Prefer that field whenever it exists; the
-    -- original third region can be blank or stale on recycled plates.
-    local styledPlate = frame and frame.nameplate
-    local nameText = styledPlate and styledPlate.name
-
-    -- Retain compatibility with modern-style wrappers and the stock client.
-    if not nameText then
-        local unitFrame = frame and frame.UnitFrame
-        nameText = unitFrame and (unitFrame.name or unitFrame.Name)
-    end
-    -- BlizzNameplatesPlus keeps the original Blizzard name FontString on the
-    -- plate itself. ClassicAPI can later expose that plate with no native
-    -- regions, so the saved shortcut becomes the only stable name source.
-    if not nameText and frame then
-        nameText = frame.name
-    end
-    if not nameText and frame then
-        nameText = ({ frame:GetRegions() })[NAME_REGION_INDEX]
-    end
-
-    if nameText and nameText.GetObjectType
-      and nameText:GetObjectType() == "FontString" then
-        return nameText
-    end
-end
-
-local cachedScale, cachedX, cachedY = 1, -20, -8
-
-local function UpdateCachedSettings()
-    cachedScale = (pfQuest_config and tonumber(pfQuest_config["nameplateScale"])) or 1
-    cachedX = (pfQuest_config and tonumber(pfQuest_config["nameplateX"])) or -25
-    cachedY = (pfQuest_config and tonumber(pfQuest_config["nameplateY"])) or -5
-end
-
-local function GetIconFrame(nameplateFrame)
-    if iconFrames[nameplateFrame] then
-        return iconFrames[nameplateFrame]
-    end
-
-    if frameCount >= 300 then
-        return nil
-    end
-
-    local frame = tremove(unusedIconFrames)
-
-    if not frame then
-        frame = CreateFrame("Frame")
-        frame.Icon = frame:CreateTexture(nil, "ARTWORK")
-        frame.Icon:SetAllPoints(frame)
-        frameCount = frameCount + 1
-    end
-
-    frame:SetParent(nameplateFrame)
-    -- Quest decorations belong below ordinary windows and dropdown menus.
-    frame:SetFrameStrata("BACKGROUND")
-    frame:SetFrameLevel(nameplateFrame:GetFrameLevel() + 5)
-    frame:SetWidth(ICON_SIZE * cachedScale)
-    frame:SetHeight(ICON_SIZE * cachedScale)
-    frame:ClearAllPoints()
-    frame:SetPoint("LEFT", cachedX, cachedY)
-    frame:EnableMouse(false)
-
-    iconFrames[nameplateFrame] = frame
-    return frame
-end
-
-local function RemoveIconFrame(nameplateFrame)
-    local frame = iconFrames[nameplateFrame]
-    if not frame then
+local objectiveScan = CreateFrame("Frame")
+objectiveScan:Hide()
+objectiveScan:SetScript("OnUpdate", function()
+    this.elapsed = this.elapsed + arg1
+    if this.elapsed < 0.5 then return end
+    this.elapsed = 0
+    -- The core deliberately waits for the login quest-log burst to settle.
+    -- Do not resolve the same rows ahead of that scan or while its queue
+    -- is draining; reuse the canonical IDs once the core is ready.
+    if not pfDatabase or not pfDatabase.localized
+        or (pfQuest.lock and pfQuest.lock > GetTime())
+        or (pfQuest.queueCount or 0) > 0 or pfQuest.updateQuestLog then
         return
     end
+    this.attempts = this.attempts + 1
+    -- Retry only while rows remain without an ID
+    if ScanQuestObjectives() == 0 or this.attempts >= 20 then this:Hide() end
+end)
 
-    frame.Icon:SetTexture(nil)
-    frame:Hide()
-    frame.lastIcon = nil
-    tinsert(unusedIconFrames, frame)
-    iconFrames[nameplateFrame] = nil
+local function QueueObjectiveScan()
+    if not active or objectiveScan:IsShown() then return end
+    objectiveScan.elapsed = 0
+    objectiveScan.attempts = 0
+    objectiveScan:Show()
 end
 
-local function OnNameplateShow(nameplateFrame)
-    if not pfQuest_config or pfQuest_config["nameplatesEnabled"] ~= "1" then
-        return
-    end
-
-    if WorldMapFrame and WorldMapFrame:IsShown() then
-        local iconFrame = iconFrames[nameplateFrame]
-        if iconFrame then iconFrame:Hide() end
-        return
-    end
-
-    -- Refresh the name-region reference because styled nameplates can create
-    -- or replace their overlay after the underlying Blizzard frame is found.
-    local nameText = GetNameplateNameText(nameplateFrame)
-    if not nameText then return end
-    nameplateFrames[nameplateFrame] = nameText
-
-    local unitName = nameText:GetText()
-    if not unitName then return end
-
-    local icon = questObjectives[unitName]
-
-    -- A styled nameplate overlay (pfUI, etc.) can abbreviate a long creature
-    -- name to fit the plate width (e.g. "Nightbane Shadow Weaver" becomes
-    -- "N. Shadow Weaver"), which no longer matches questObjectives' full
-    -- database name. Fall back to the raw Blizzard name region when the
-    -- preferred source found no match; it can be blank/stale on recycled
-    -- plates (why it isn't preferred outright above) but still carries the
-    -- full name on plates where it hasn't been cleared.
-    if not icon then
-        local rawRegion = ({ nameplateFrame:GetRegions() })[NAME_REGION_INDEX]
-        local rawText = rawRegion and rawRegion.GetObjectType and rawRegion:GetObjectType() == "FontString"
-          and rawRegion:GetText()
-        if rawText and rawText ~= unitName then
-            icon = questObjectives[rawText]
-        end
-    end
-
-    if icon then
-        local frame = GetIconFrame(nameplateFrame)
-        if frame then
-            if frame.lastIcon ~= icon then
-                frame.Icon:SetTexture(icon)
-                frame.lastIcon = icon
-            end
-            frame:Show()
-        end
+local eventFrame = CreateFrame("Frame")
+eventFrame:SetScript("OnEvent", function()
+    if event == "NAME_PLATE_UNIT_ADDED" then
+        AddPlate(arg1)
+    elseif event == "NAME_PLATE_UNIT_REMOVED" then
+        RemovePlate(arg1)
+    elseif event == "PLAYER_ENTERING_WORLD" then
+        SyncPlates()
+        QueueObjectiveScan()
     else
-        RemoveIconFrame(nameplateFrame)
+        QueueObjectiveScan()
+    end
+end)
+
+-- Starts or stops everything after the setting changed
+local function ApplyNameplateSetting()
+    local enabled = pfQuest_config["nameplatesEnabled"] == "1"
+    if enabled == active then return end
+    active = enabled
+
+    if enabled then
+        eventFrame:RegisterEvent("NAME_PLATE_UNIT_ADDED")
+        eventFrame:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
+        eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+        eventFrame:RegisterEvent("QUEST_LOG_UPDATE")
+        SyncPlates()
+        QueueObjectiveScan()
+    else
+        eventFrame:UnregisterAllEvents()
+        objectiveScan:Hide()
+        scanGeneration = scanGeneration + 1
+        for index = 1, MAX_PLATE_TOKENS do RemovePlate("nameplate" .. index) end
     end
 end
 
-local function OnNameplateHide(nameplateFrame)
-    RemoveIconFrame(nameplateFrame)
-end
-
-local function ScanWorldFrameChildren(frames)
-    local numFrames = table.getn(frames)
-
-    for i = 1, numFrames do
-        local frame = frames[i]
-
-        if frame and not nameplateFrames[frame] and IsNameplate(frame) then
-            -- Resolve the active name region for pfUI, modern-style wrappers,
-            -- the stock client, and older nameplate addons.
-            local nameText = GetNameplateNameText(frame)
-            if nameText then
-                nameplateFrames[frame] = nameText
-
-                if frame:IsShown() then
-                    OnNameplateShow(frame)
-                end
-            end
-        end
-    end
-end
-
-UpdateAllNameplates = function()
-    for frame, nameText in pairs(nameplateFrames) do
-        if frame:IsShown() then
-            OnNameplateShow(frame)
-        else
-            OnNameplateHide(frame)
-        end
-    end
-end
-
--- World-space nameplates can render over a windowed world map even when
--- their icons use a lower frame level. Suppress our icons while it is open.
 if WorldMapFrame then
     local previousOnShow = WorldMapFrame:GetScript("OnShow")
     WorldMapFrame:SetScript("OnShow", function()
         if previousOnShow then previousOnShow() end
-        for _, iconFrame in pairs(iconFrames) do iconFrame:Hide() end
+        for _, icon in pairs(icons) do icon:Hide() end
     end)
     local previousOnHide = WorldMapFrame:GetScript("OnHide")
     WorldMapFrame:SetScript("OnHide", function()
         if previousOnHide then previousOnHide() end
-        UpdateAllNameplates()
-    end)
-end
-
-local function RedrawAllIcons()
-    UpdateCachedSettings()
-
-    for _, iconFrame in pairs(iconFrames) do
-        iconFrame:SetWidth(ICON_SIZE * cachedScale)
-        iconFrame:SetHeight(ICON_SIZE * cachedScale)
-        iconFrame:ClearAllPoints()
-        iconFrame:SetPoint("LEFT", cachedX, cachedY)
-    end
-end
-
-local ticker
-local StartNameplateWatcher
-local StopNameplateWatcher
-local QueueObjectiveScan
-
-local lastEnabled = "1"
-
--- Starts or stops everything after the setting changed
-local function ApplyNameplateSetting()
-    local currentEnabled = pfQuest_config["nameplatesEnabled"] or "1"
-    if currentEnabled == lastEnabled then return end
-    lastEnabled = currentEnabled
-
-    if currentEnabled == "1" then
-        StartNameplateWatcher()
-        QueueObjectiveScan()
-        UpdateAllNameplates()
-    else
-        StopNameplateWatcher()
-        for frame in pairs(iconFrames) do
-            RemoveIconFrame(frame)
-        end
-    end
-end
-
-local lastNumChildren = 0
-local classicNameplates = pfQuestCompat.optional and pfQuestCompat.optional.nameplates
-local classicWatcherActive = false
--- The stock client has no plate events and must retain its scan. ClassicAPI
--- reports every plate lifecycle directly, so it needs no recurring scan.
-local SCAN_INTERVAL = 0.2
-
-local function ScanClassicNameplates()
-    if not classicNameplates then return end
-    local ok, frames = pcall(C_NamePlate.GetNamePlates)
-    if ok and type(frames) == "table" then
-        ScanWorldFrameChildren(frames)
-    end
-end
-
-StartNameplateWatcher = function()
-    if classicNameplates then
-        if classicWatcherActive then return end
-        classicWatcherActive = true
-        UpdateCachedSettings()
-        ScanClassicNameplates()
-
-        -- ClassicAPI events provide immediate updates, but some client and
-        -- nameplate-addon combinations do not emit an added event for every
-        -- simultaneously visible plate. Reconcile both discovery surfaces at
-        -- the same modest rate used by the legacy scanner so every matching
-        -- mob receives its own quest icon.
-        lastNumChildren = -1
-        ticker = CreateFrame("Frame")
-        ticker.elapsed = 0
-        ticker:SetScript("OnUpdate", function()
-            this.elapsed = this.elapsed + arg1
-            if this.elapsed >= SCAN_INTERVAL then
-                ScanClassicNameplates()
-                local numChildren = WorldFrame:GetNumChildren()
-                if numChildren ~= lastNumChildren then
-                    lastNumChildren = numChildren
-                    ScanWorldFrameChildren({ WorldFrame:GetChildren() })
-                end
-                UpdateAllNameplates()
-                this.elapsed = 0
-            end
-        end)
-        return
-    end
-
-    if ticker then return end
-
-    UpdateCachedSettings()
-    lastNumChildren = -1
-    ScanClassicNameplates()
-
-    ticker = CreateFrame("Frame")
-    ticker.elapsed = 0
-    ticker:SetScript("OnUpdate", function()
-        this.elapsed = this.elapsed + arg1
-
-        if this.elapsed >= SCAN_INTERVAL then
-            local numChildren = WorldFrame:GetNumChildren()
-            if numChildren ~= lastNumChildren then
-                lastNumChildren = numChildren
-                ScanWorldFrameChildren({ WorldFrame:GetChildren() })
-            end
-            UpdateAllNameplates()
-            this.elapsed = 0
-        end
-    end)
-end
-
-StopNameplateWatcher = function()
-    if classicNameplates then
-        classicWatcherActive = false
-    end
-
-    if ticker then
-        ticker:SetScript("OnUpdate", nil)
-        ticker = nil
-    end
-end
-
-local eventFrame = CreateFrame("Frame")
-eventFrame:RegisterEvent("QUEST_LOG_UPDATE")
-eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
-eventFrame:RegisterEvent("ZONE_CHANGED")
-eventFrame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
-local objectiveScan = CreateFrame("Frame")
-QueueObjectiveScan = function()
-    if objectiveScan:GetScript("OnUpdate") then return end
-    objectiveScan.elapsed = 0
-    objectiveScan.attempts = 0
-    objectiveScan:SetScript("OnUpdate", function()
-        this.elapsed = this.elapsed + arg1
-        if this.elapsed >= 0.5 then
-            -- The core deliberately waits for the login quest-log burst to settle.
-            -- Do not resolve the same rows ahead of that scan or while its queue
-            -- is draining; reuse the canonical IDs once the core is ready.
-            if not pfDatabase or not pfDatabase.localized
-                or (pfQuest.lock and pfQuest.lock > GetTime())
-                or (pfQuest.queueCount or 0) > 0 or pfQuest.updateQuestLog then
-                this.elapsed = 0
-                return
-            end
-            this.attempts = this.attempts + 1
-            local unresolvedRows = ScanQuestObjectives()
-            UpdateAllNameplates()
-            -- PLAYER_ENTERING_WORLD can arrive before pfQuest has attached
-            -- canonical IDs to its quest-log rows. Retry only while real
-            -- active rows remain unresolved; this mirrors the successful
-            -- manual /pfqnp scan without polling after initialization.
-            if unresolvedRows and unresolvedRows > 0 and this.attempts < 20 then
-                this.elapsed = 0
-            else
-                this:SetScript("OnUpdate", nil)
-            end
-        end
-    end)
-end
-
-eventFrame:SetScript("OnEvent", QueueObjectiveScan)
-
-if classicNameplates then
-    local classicNameplateEvents = CreateFrame("Frame")
-    local classicFramesByUnit = {}
-    classicNameplateEvents:RegisterEvent("NAME_PLATE_UNIT_ADDED")
-    classicNameplateEvents:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
-    classicNameplateEvents:SetScript("OnEvent", function()
-        local unit = arg1
-        if event == "NAME_PLATE_UNIT_ADDED" and unit then
-            local ok, frame = pcall(C_NamePlate.GetNamePlateForUnit, unit)
-            if ok and frame then
-                classicFramesByUnit[unit] = frame
-                ScanWorldFrameChildren({ frame })
-                OnNameplateShow(frame)
-            end
-        elseif event == "NAME_PLATE_UNIT_REMOVED" and unit then
-            local frame = classicFramesByUnit[unit]
-            classicFramesByUnit[unit] = nil
-            if frame then OnNameplateHide(frame) end
-        end
+        for _, icon in pairs(icons) do icon:Show() end
     end)
 end
 
@@ -568,8 +286,9 @@ local function HookConfigWindow()
             if originalOnHide then
                 originalOnHide()
             end
-            RedrawAllIcons()
+            for _, icon in pairs(icons) do PlaceIcon(icon) end
             ApplyNameplateSetting()
+            QueueObjectiveScan() -- the minimum drop chance may have changed
         end)
         pfQuestConfig.onToggle["nameplatesEnabled"] = ApplyNameplateSetting
     end
@@ -581,9 +300,7 @@ local function InitializeNameplates()
     initialized = true
     ExtendPfQuestConfig()
     HookConfigWindow()
-    lastEnabled = pfQuest_config["nameplatesEnabled"]
-    if lastEnabled == "1" then StartNameplateWatcher() end
-    QueueObjectiveScan()
+    ApplyNameplateSetting()
 end
 local configExtenderFrame = CreateFrame("Frame")
 configExtenderFrame:RegisterEvent("VARIABLES_LOADED")
@@ -594,128 +311,43 @@ InitializeNameplates()
 SLASH_PFQUESTNP1 = "/pfqnp"
 SlashCmdList["PFQUESTNP"] = function(msg)
     if msg == "debug" then
-        DEFAULT_CHAT_FRAME:AddMessage("|cff33ffccpfQuest-turtle Nameplates Debug:|r")
-        DEFAULT_CHAT_FRAME:AddMessage("Enabled: " .. tostring(pfQuest_config and pfQuest_config["nameplatesEnabled"] == "1"))
-        DEFAULT_CHAT_FRAME:AddMessage("Watcher running: " .. tostring(ticker ~= nil))
-        DEFAULT_CHAT_FRAME:AddMessage("pfDB exists: " .. tostring(pfDB ~= nil))
-
+        Print("nameplate icons are " .. (active and "on" or "off"))
         local count = 0
-        for npcName, icon in pairs(questObjectives) do
+        for id, texture in pairs(questCreatures) do
             count = count + 1
-            local iconType = (icon == SWORD_ICON) and "KILL" or "LOOT"
-            DEFAULT_CHAT_FRAME:AddMessage("  " .. npcName .. " - " .. iconType)
+            local name = pfDB["units"]["loc"] and pfDB["units"]["loc"][id]
+            DEFAULT_CHAT_FRAME:AddMessage("  " .. (name and name .. " " or "") .. "#" .. id .. " - "
+                .. (texture == SWORD_ICON and "KILL" or "LOOT"))
         end
-        DEFAULT_CHAT_FRAME:AddMessage("Total objectives tracked: " .. count)
-
-        local npCount = 0
-        for _ in pairs(nameplateFrames) do npCount = npCount + 1 end
-        DEFAULT_CHAT_FRAME:AddMessage("Total nameplates tracked: " .. npCount)
-
-        local iconCount = 0
-        for _ in pairs(iconFrames) do iconCount = iconCount + 1 end
-        DEFAULT_CHAT_FRAME:AddMessage("Active nameplate icons: " .. iconCount .. ", total icon frames created: " .. frameCount)
-
-        if count == 0 then
-            DEFAULT_CHAT_FRAME:AddMessage("|cffff0000No quest objectives found!|r")
-        end
+        local plateCount, shown = 0, 0
+        for _ in pairs(plates) do plateCount = plateCount + 1 end
+        for _ in pairs(icons) do shown = shown + 1 end
+        Print(count .. " quest creatures, " .. plateCount .. " nameplates, " .. shown .. " icons (" .. iconCount .. " created)")
     elseif msg == "scan" then
-        DEFAULT_CHAT_FRAME:AddMessage("|cff33ffccpfQuest-turtle:|r Manually scanning quest objectives...")
+        SyncPlates()
         ScanQuestObjectives()
-        UpdateAllNameplates()
-        DEFAULT_CHAT_FRAME:AddMessage("Done! Run |cffffcc00/pfqnp debug|r to see results")
+        Print("scanned the quest log. /pfqnp debug shows the result.")
     elseif msg == "inspect" then
-        local focus = GetMouseFocus and GetMouseFocus()
-        if not focus or focus == WorldFrame then
-            DEFAULT_CHAT_FRAME:AddMessage("|cffff0000No frame under your mouse.|r Hover directly over a nameplate's health bar, then run /pfqnp inspect")
-        else
-            local frame = focus
-            local depth = 0
-            while frame and frame:GetParent() ~= WorldFrame and depth < 10 do
-                frame = frame:GetParent()
-                depth = depth + 1
-            end
-
-            if not frame then return end
-            DEFAULT_CHAT_FRAME:AddMessage("|cff33ffccpfQuest-turtle:|r Inspecting frame under mouse (walked up " .. depth .. " parent(s))")
-            DEFAULT_CHAT_FRAME:AddMessage("  Name: " .. tostring(frame:GetName()))
-            DEFAULT_CHAT_FRAME:AddMessage("  ObjectType: " .. tostring(frame:GetObjectType()))
-            DEFAULT_CHAT_FRAME:AddMessage("  Parent is WorldFrame: " .. tostring(frame:GetParent() == WorldFrame))
-            DEFAULT_CHAT_FRAME:AddMessage("  Region count: " .. table.getn({ frame:GetRegions() }))
-            DEFAULT_CHAT_FRAME:AddMessage("  Child count: " .. frame:GetNumChildren())
-
-            local r1 = frame:GetRegions()
-            if r1 and r1.GetObjectType then
-                DEFAULT_CHAT_FRAME:AddMessage("  Region 1 type: " .. tostring(r1:GetObjectType()))
-                if r1:GetObjectType() == "Texture" then
-                    DEFAULT_CHAT_FRAME:AddMessage("  Region 1 texture: '" .. tostring(r1:GetTexture()) .. "'")
-                end
-            else
-                DEFAULT_CHAT_FRAME:AddMessage("  Region 1: none")
-            end
-
-            local r3 = ({ frame:GetRegions() })[3]
-            if r3 and r3.GetObjectType then
-                DEFAULT_CHAT_FRAME:AddMessage("  Region 3 type: " .. tostring(r3:GetObjectType()))
-                if r3:GetObjectType() == "FontString" then
-                    DEFAULT_CHAT_FRAME:AddMessage("  Region 3 text: '" .. tostring(r3:GetText()) .. "'")
-                end
-            else
-                DEFAULT_CHAT_FRAME:AddMessage("  Region 3: none")
-            end
-
-            DEFAULT_CHAT_FRAME:AddMessage("  IsNameplate() result: " .. tostring(IsNameplate(frame)))
-            DEFAULT_CHAT_FRAME:AddMessage("  Already registered by us: " .. tostring(nameplateFrames[frame] ~= nil))
-
-            -- GetNameplateNameText() has 4 fallback sources and only the last
-            -- one is region 3 above. Report which source it actually resolved
-            -- and whether that resolved text has a tracked quest objective, to
-            -- catch a mismatch between a higher-priority (possibly stale or
-            -- differently-formatted) source and the raw region-3 text.
-            local source = "none"
-            if frame.nameplate and frame.nameplate.name then
-                source = "frame.nameplate.name (styled overlay)"
-            elseif frame.UnitFrame and (frame.UnitFrame.name or frame.UnitFrame.Name) then
-                source = "frame.UnitFrame.name/Name"
-            elseif frame.name then
-                source = "frame.name (BlizzNameplatesPlus shortcut)"
-            elseif r3 then
-                source = "region 3 (fallback)"
-            end
-            local resolvedText = GetNameplateNameText(frame)
-            local resolvedString = resolvedText and resolvedText:GetText()
-            DEFAULT_CHAT_FRAME:AddMessage("  GetNameplateNameText() source: " .. source)
-            DEFAULT_CHAT_FRAME:AddMessage("  GetNameplateNameText() text: '" .. tostring(resolvedString) .. "'")
-            if resolvedString then
-                local icon = questObjectives[resolvedString]
-                DEFAULT_CHAT_FRAME:AddMessage("  questObjectives[resolved text]: " .. tostring(icon))
-            end
-
-            -- Mirror OnNameplateShow's raw-region fallback exactly, so this
-            -- reports what the live fix path actually resolves to, not just
-            -- the preferred source above.
-            if r3 and r3.GetObjectType and r3:GetObjectType() == "FontString" then
-                local rawText = r3:GetText()
-                DEFAULT_CHAT_FRAME:AddMessage("  Raw region 3 questObjectives lookup: "
-                    .. tostring(rawText and questObjectives[rawText]))
-            end
-            DEFAULT_CHAT_FRAME:AddMessage("  Has an active icon frame right now: " .. tostring(iconFrames[frame] ~= nil))
-            if iconFrames[frame] then
-                DEFAULT_CHAT_FRAME:AddMessage("  Icon frame shown: " .. tostring(iconFrames[frame]:IsShown()))
-            end
+        local unit = UnitExists("mouseover") and "mouseover" or UnitExists("target") and "target"
+        if not unit then
+            Print("point at a creature, or target it, then use /pfqnp inspect")
+            return
         end
-    elseif msg == "on" then
-        if not pfQuest_config then pfQuest_config = {} end
-        pfQuest_config["nameplatesEnabled"] = "1"
+        local plate = C_NamePlate.GetNamePlateForUnit(unit)
+        local known = false
+        for _, frame in pairs(plates) do
+            if plate and frame == plate then known = true end
+        end
+        Print((UnitName(unit) or UNKNOWN) .. " #" .. tostring(UnitCreatureID(unit))
+            .. ": needed=" .. tostring(GetCreatureIcon(unit) ~= nil)
+            .. ", has a nameplate=" .. tostring(plate ~= nil)
+            .. ", nameplate tracked=" .. tostring(known))
+    elseif msg == "on" or msg == "off" then
+        pfQuest_config["nameplatesEnabled"] = msg == "on" and "1" or "0"
         ApplyNameplateSetting()
-        DEFAULT_CHAT_FRAME:AddMessage("|cff33ffccpfQuest-turtle:|r Nameplate icons enabled")
-    elseif msg == "off" then
-        if not pfQuest_config then pfQuest_config = {} end
-        pfQuest_config["nameplatesEnabled"] = "0"
-        ApplyNameplateSetting()
-        DEFAULT_CHAT_FRAME:AddMessage("|cff33ffccpfQuest-turtle:|r Nameplate icons disabled")
+        Print("nameplate icons " .. (msg == "on" and "enabled" or "disabled"))
     else
-        DEFAULT_CHAT_FRAME:AddMessage("|cff33ffccpfQuest-turtle Nameplates:|r")
-        DEFAULT_CHAT_FRAME:AddMessage("Commands: |cffffcc00/pfqnp debug|r, |cffffcc00/pfqnp scan|r, |cffffcc00/pfqnp inspect|r (hover a nameplate first), |cffffcc00/pfqnp on|r, |cffffcc00/pfqnp off|r")
-        DEFAULT_CHAT_FRAME:AddMessage("Adjust icon size/position under pfQuest config -> Nameplates")
+        Print("nameplate icon commands: |cffffcc00/pfqnp on|r, |cffffcc00off|r, |cffffcc00debug|r, |cffffcc00scan|r, |cffffcc00inspect|r (point at a creature first)")
+        Print("icon size and position are in the pfQuest settings")
     end
 end

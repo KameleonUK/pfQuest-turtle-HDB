@@ -96,15 +96,8 @@ local function BuildQuestStarterIndex()
   end
 end
 
--- Vanilla returns type/texture at 5/9; newer APIs add itemLevel and use 6/10.
--- Inspect the result shape because client extensions may backport the API.
-local function GetItemVisualInfo(itemid)
-  local _, _, quality, _, fifth, sixth, _, _, ninth, tenth = GetItemInfo(itemid)
-  if type(fifth) == "string" then
-    return quality, fifth, ninth
-  end
-  return quality, sixth, tenth
-end
+-- Item class numbers are the same in every language
+local CLASS_WEAPON, CLASS_ARMOR, CLASS_RECIPE, CLASS_QUEST = 2, 4, 9, 12
 
 local function PassesCategoryFilters(itemid, hdbQuestStarter)
   if hdbQuestStarter == nil then BuildQuestStarterIndex() end
@@ -116,13 +109,15 @@ local function PassesCategoryFilters(itemid, hdbQuestStarter)
   local showGrey = not pfQuest_config or pfQuest_config["lootPanelShowGrey"] ~= "0"
   local showWhite = not pfQuest_config or pfQuest_config["lootPanelShowWhite"] ~= "0"
 
-  local quality, itemType = GetItemVisualInfo(itemid)
-  local isEquip = itemType == "Armor" or itemType == "Weapon"
+  -- Both are unknown until the item's data is loaded; it passes until then
+  local quality = C_Item.GetItemQualityByID(itemid)
+  local _, _, _, _, _, class = C_Item.GetItemInfoInstant(itemid)
+  local isEquip = class == CLASS_ARMOR or class == CLASS_WEAPON
 
   if isEquip then return showEquip end
   if hdbQuestStarter == true or (hdbQuestStarter == nil and questStarterItems[itemid]) then return showQuestStarters end
-  if itemType == "Quest" then return showQuestItems end
-  if itemType == "Recipe" then return showRecipes end
+  if class == CLASS_QUEST then return showQuestItems end
+  if class == CLASS_RECIPE then return showRecipes end
   if quality == 0 then return showGrey end
   if quality == 1 then return showWhite end
 
@@ -319,24 +314,18 @@ function pfQuestLoot.Hide()
   panel:Hide()
 end
 
+-- Returns false while the item's data is not loaded
 local function ApplyItemVisuals(button, itemid)
-  local quality, _, itemTexture = GetItemVisualInfo(itemid)
-  if not itemTexture then
-    local linkQuality, _, linkTexture = GetItemVisualInfo("item:" .. itemid)
-    quality = quality or linkQuality
-    itemTexture = linkTexture
-  end
-  local icon = (pfQuestCompat.GetItemIcon and pfQuestCompat.GetItemIcon(itemid)) or itemTexture or FALLBACK_ICON
-  button.icon:SetTexture(icon)
+  button.icon:SetTexture(pfQuestCompat.GetItemIcon(itemid) or FALLBACK_ICON)
 
-  if quality and ITEM_QUALITY_COLORS[quality] then
-    local c = ITEM_QUALITY_COLORS[quality]
+  local quality = C_Item.GetItemQualityByID(itemid)
+  local c = quality and ITEM_QUALITY_COLORS[quality]
+  if c then
     button.border:SetVertexColor(c.r, c.g, c.b, 1)
-    return icon ~= FALLBACK_ICON
+  else
+    button.border:SetVertexColor(0.4, 0.4, 0.4, 1)
   end
-
-  button.border:SetVertexColor(0.4, 0.4, 0.4, 1)
-  return false
+  return quality ~= nil
 end
 
 local function PopulateGrid(unitid, topOffset)
@@ -360,11 +349,9 @@ local function PopulateGrid(unitid, topOffset)
       button.chanceText:Hide()
     end
 
-    if ApplyItemVisuals(button, drop.item) then
-      button.pendingQualityItem = nil
-    else
-      button.pendingQualityItem = drop.item
-    end
+    button.isQuestStarter = drop.isQuestStarter
+    button.loading = not ApplyItemVisuals(button, drop.item)
+    if button.loading then pfDatabase:RequestItemData(drop.item) end
 
     LayoutButton(button, i, topOffset)
     button:Show()
@@ -533,47 +520,28 @@ function pfQuestLoot.ApplySettings()
   if pinned and pinnedUnitId then pfQuestLoot.RefreshPinned(pinnedUnitId) end
 end
 
-local pendingQualityElapsed = 0
-local itemQueryTooltip
-local itemQueryAttempts = {}
-local itemQueryTimes = {}
-
-local function RequestItemData(itemid)
-  local now = GetTime()
-  if (itemQueryAttempts[itemid] or 0) >= 3 then return false end
-  if itemQueryTimes[itemid] and now - itemQueryTimes[itemid] < 5 then return false end
-  itemQueryAttempts[itemid] = (itemQueryAttempts[itemid] or 0) + 1
-  itemQueryTimes[itemid] = now
-  -- GetItemInfo only reads the old client's cache. A hyperlink tooltip
-  -- requests the missing record; keep this separate from the visible tooltip.
-  if not itemQueryTooltip then
-    itemQueryTooltip = CreateFrame("GameTooltip", "pfQuestLootItemQueryTooltip", UIParent, "GameTooltipTemplate")
-  end
-  itemQueryTooltip:SetOwner(UIParent, "ANCHOR_NONE")
-  pcall(itemQueryTooltip.SetHyperlink, itemQueryTooltip,
-    "item:" .. itemid .. (pfQuestCompat.itemsuffix or ":0:0:0"))
-  itemQueryTooltip:Hide()
-  return true
-end
-
-panel:SetScript("OnUpdate", function()
-  pendingQualityElapsed = pendingQualityElapsed + (arg1 or 0)
-  if pendingQualityElapsed < 0.5 then return end
-  pendingQualityElapsed = 0
-
-  local requested = false
+-- Show icons and colours as soon as the server sends them. The item can also
+-- turn out to belong to a category that is switched off.
+local itemEvents = CreateFrame("Frame")
+itemEvents:RegisterEvent("ITEM_DATA_LOAD_RESULT")
+itemEvents:SetScript("OnEvent", function()
+  if not arg2 or not panel:IsShown() then return end
+  local refilter = false
   for i = 1, table.getn(buttonPool) do
     local button = buttonPool[i]
-    if button and button:IsShown() and button.pendingQualityItem then
-      if ApplyItemVisuals(button, button.pendingQualityItem) then
-        -- No longer needed once the client has cached this item's data.
-        itemQueryAttempts[button.pendingQualityItem] = nil
-        itemQueryTimes[button.pendingQualityItem] = nil
-        button.pendingQualityItem = nil
-      elseif not requested then
-        requested = RequestItemData(button.pendingQualityItem)
+    if button:IsShown() and button.loading and tonumber(button.itemid) == arg1 then
+      button.loading = not ApplyItemVisuals(button, button.itemid)
+      if not PassesCategoryFilters(button.itemid, button.isQuestStarter) then
+        refilter = true
+      elseif lootTooltip:IsOwned(button) then
+        button:GetScript("OnEnter")()
       end
     end
+  end
+  -- The map may have given the clicked pin to another creature since
+  if refilter and pinnedNodeFrame and tonumber(pinnedNodeFrame.spawnid) == pinnedUnitId then
+    lootTooltip:Hide()
+    pfQuestLoot.RefreshPinned(pinnedUnitId)
   end
 end)
 
@@ -581,8 +549,6 @@ local mapWatcher = CreateFrame("Frame")
 mapWatcher:RegisterEvent("WORLD_MAP_UPDATE")
 mapWatcher:SetScript("OnEvent", function()
   unitDropsCache = {}
-  itemQueryAttempts = {}
-  itemQueryTimes = {}
 end)
 
 if WorldMapFrame then
@@ -595,8 +561,6 @@ if WorldMapFrame then
       panel:SetParent(UIParent)
     end
     unitDropsCache = {}
-    itemQueryAttempts = {}
-    itemQueryTimes = {}
   end)
 end
 
