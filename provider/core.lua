@@ -1391,11 +1391,16 @@ function provider:GetQuestTargetsAsync(id, callback, limit, onPage)
         if objectives and record.phase == "obj" and (record.targetKind == "U" or record.targetKind == "O") and record.title then
           -- Titles are keyed uniquely by locale/kind/id in the database.
           local identity = v2 .. ":" .. v3 .. ":" .. v4 .. ":" .. v5
-          if not objectiveSeen[identity] then
-            objectiveSeen[identity] = true
-            table.insert(objectives, {phase = record.phase, targetKind = record.targetKind,
+          local known = objectiveSeen[identity]
+          if known then
+            -- one source can reach an item through several loot tables
+            if record.chance and record.chance > (known.chance or 0) then known.chance = record.chance end
+          else
+            known = {phase = record.phase, targetKind = record.targetKind,
               targetID = record.targetID, originKind = record.originKind, originID = record.originID,
-              title = record.title, itemTitle = record.itemTitle})
+              title = record.title, itemTitle = record.itemTitle, chance = record.chance}
+            objectiveSeen[identity] = known
+            table.insert(objectives, known)
           end
         end
         table.insert(pageRecords, record)

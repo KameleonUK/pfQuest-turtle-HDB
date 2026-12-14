@@ -43,55 +43,37 @@ local function RebuildQuestMappings(onComplete)
 
     local activeQuests = {}
     local activeQuestIds = {}
-    local questIdByLogIndex = {}
-    if pfQuest and pfQuest.questlog then
-        for questId, state in pairs(pfQuest.questlog) do
-            if type(questId) == "number" and state and state.qlogid then
-                questIdByLogIndex[state.qlogid] = questId
-            end
-        end
-    end
-    for qid = 1, GetNumQuestLogEntries() do
-        local questTitle, _, _, _, _, complete = pfQuestCompat.GetQuestLogTitle(qid)
-        if questTitle and complete ~= 1 then
-            activeQuests[questTitle] = {}
-            local questId = questIdByLogIndex[qid]
-            if not questId then
-                local preserveSelection = QuestLogFrame and QuestLogFrame:IsShown()
-                local ids = pfDatabase:GetQuestIDs(qid, preserveSelection)
-                questId = ids and tonumber(ids[1])
-            end
-            if questId then activeQuestIds[questId] = { title = questTitle, objectives = activeQuests[questTitle] } end
-            -- The client can briefly return nil while the quest log is
-            -- unavailable during transitions such as taking a flight path.
-            local numObjectives = tonumber(GetNumQuestLeaderBoards(qid)) or 0
-
-            for i = 1, numObjectives do
-                local text, objType, finished = GetQuestLogLeaderBoard(i, qid)
-                if text then
-                    local _, _, objName, current, total = string.find(text, "(.*):%s*(%d+)%s*/%s*(%d+)")
-                    if objName then
-                        objName = string.gsub(objName, "^%s*(.-)%s*$", "%1")
-                        table.insert(activeQuests[questTitle], {
-                            objective = objName,
-                            current = tonumber(current),
-                            total = tonumber(total)
-                        })
-                    end
-                end
+    for _, quest in ipairs((pfDatabase:GetQuestLogRows())) do
+        -- Finished quests are included: the party needs the final count too.
+        local objectives = {}
+        activeQuests[quest.title] = objectives
+        if quest.id then activeQuestIds[quest.id] = { title = quest.title, objectives = objectives } end
+        -- The client can briefly return nil while the quest log is
+        -- unavailable during transitions such as taking a flight path.
+        for i = 1, tonumber(GetNumQuestLeaderBoards(quest.row)) or 0 do
+            local objective = pfDatabase:GetQuestLogObjective(i, quest.row)
+            if objective then
+                objective.objective = objective.name
+                table.insert(objectives, objective)
             end
         end
     end
 
     if hdbAvailable then
-        myQuestMappings = {}
+        -- Fill a new table and swap it in at the end, so that tooltips never see a
+        -- half-built one and two overlapping rebuilds can't mix their entries.
+        local mappings = {}
         local pending = 0
         for _ in pairs(activeQuestIds) do pending = pending + 1 end
-        if pending == 0 then if onComplete then onComplete() end return end
+        if pending == 0 then
+            myQuestMappings = mappings
+            if onComplete then onComplete() end
+            return
+        end
 
         local function StoreMapping(targetName, questId, questTitle, activeObj, target)
-            myQuestMappings[targetName] = myQuestMappings[targetName] or {}
-            table.insert(myQuestMappings[targetName], {
+            mappings[targetName] = mappings[targetName] or {}
+            table.insert(mappings[targetName], {
                 quest = questTitle, questId = questId, objective = activeObj.objective,
                 current = activeObj.current, total = activeObj.total,
                 targetId = target.targetID, itemId = target.originKind == "I" and target.originID or nil,
@@ -108,14 +90,7 @@ local function RebuildQuestMappings(onComplete)
                     for _, target in ipairs(records) do
                         if target.phase == "obj" and (target.targetKind == "U" or target.targetKind == "O") and target.title then
                             for _, activeObj in ipairs(current.objectives) do
-                                local matches = false
-                                if target.originKind == "I" and target.itemTitle then
-                                    matches = string.find(activeObj.objective, target.itemTitle, 1, true) and true or false
-                                elseif (target.originKind or target.targetKind) == target.targetKind then
-                                    local objectiveBase = string.gsub(activeObj.objective, " slain$", "")
-                                    objectiveBase = string.gsub(objectiveBase, " killed$", "")
-                                    matches = objectiveBase == target.title or string.find(activeObj.objective, target.title, 1, true)
-                                end
+                                local matches = pfDatabase:ObjectiveMatchesTarget(activeObj, target)
                                 local key = target.title .. ":" .. activeObj.objective
                                 if matches and not seen[key] then
                                     seen[key] = true
@@ -126,7 +101,10 @@ local function RebuildQuestMappings(onComplete)
                     end
                 end
                 pending = pending - 1
-                if pending == 0 and onComplete then onComplete() end
+                if pending == 0 then
+                    myQuestMappings = mappings
+                    if onComplete then onComplete() end
+                end
             end)
         end
         return
@@ -324,7 +302,9 @@ local function LocalPlayerHasObjective(targetKey, questTitle, objectiveText)
     local quests = myQuestMappings[targetKey]
     if not quests then return false end
     for _, localData in ipairs(quests) do
-        if localData.quest == questTitle and localData.objective == objectiveText then
+        -- A finished objective has no pin of its own any more
+        if localData.quest == questTitle and localData.objective == objectiveText
+          and (localData.current or 0) < (localData.total or 0) then
             return true
         end
     end
@@ -565,49 +545,36 @@ local function ShareQuestData(forceFullSync)
 
     local channel = "PARTY"
 
-    local activeQuests = {}
-    for qid = 1, GetNumQuestLogEntries() do
-        local questTitle = pfQuestCompat.GetQuestLogTitle(qid)
-        if questTitle then
-            activeQuests[questTitle] = true
+    local rows, rowsComplete = pfDatabase:GetQuestLogRows()
+
+    -- While the client hides some quests, nobody can tell which ones were dropped.
+    if rowsComplete then
+        local activeQuests = {}
+        for _, quest in ipairs(rows) do
+            activeQuests[quest.title] = quest.id or previousQuestList[quest.title] or 0
         end
-    end
 
-    for questTitle in pairs(previousQuestList) do
-        if not activeQuests[questTitle] then
-            local questId = nil
+        for questTitle, questId in pairs(previousQuestList) do
+            if not activeQuests[questTitle] and questId > 0 then
+                SendAddonMessage("pfqt", string.format("REMOVEQ:%d:%s", questId, questTitle), channel)
+            end
+        end
 
-            for targetKey, quests in pairs(myQuestMappings) do
-                for _, questData in ipairs(quests) do
-                    if questData.quest == questTitle and questData.questId then
-                        questId = questData.questId
-                        break
-                    end
+        previousQuestList = activeQuests
+
+        for targetKey, quests in pairs(myQuestMappings) do
+            local i = 1
+            while i <= table.getn(quests) do
+                if not activeQuests[quests[i].quest] then
+                    table.remove(quests, i)
+                else
+                    i = i + 1
                 end
-                if questId then break end
             end
 
-            if questId then
-                local msg = string.format("REMOVEQ:%d:%s", questId, questTitle)
-                SendAddonMessage("pfqt", msg, channel)
+            if table.getn(quests) == 0 then
+                myQuestMappings[targetKey] = nil
             end
-        end
-    end
-
-    previousQuestList = activeQuests
-
-    for targetKey, quests in pairs(myQuestMappings) do
-        local i = 1
-        while i <= table.getn(quests) do
-            if not activeQuests[quests[i].quest] then
-                table.remove(quests, i)
-            else
-                i = i + 1
-            end
-        end
-
-        if table.getn(quests) == 0 then
-            myQuestMappings[targetKey] = nil
         end
     end
 
@@ -615,23 +582,12 @@ local function ShareQuestData(forceFullSync)
     -- Item objectives can map to many units/objects, so rescanning the full
     -- log for each mapping caused a noticeable hitch during full party syncs.
     local objectiveProgress = {}
-    for qid = 1, GetNumQuestLogEntries() do
-        local questTitle = pfQuestCompat.GetQuestLogTitle(qid)
-        if questTitle then
-            objectiveProgress[questTitle] = objectiveProgress[questTitle] or {}
-            local numObjectives = tonumber(GetNumQuestLeaderBoards(qid)) or 0
-            for i = 1, numObjectives do
-                local text = GetQuestLogLeaderBoard(i, qid)
-                if text then
-                    local _, _, objName, current, total = string.find(text, "(.*):%s*(%d+)%s*/%s*(%d+)")
-                    if objName then
-                        objName = string.gsub(objName, "^%s*(.-)%s*$", "%1")
-                        objectiveProgress[questTitle][objName] = {
-                            current = tonumber(current), total = tonumber(total)
-                        }
-                    end
-                end
-            end
+    for _, quest in ipairs(rows) do
+        local progress = {}
+        objectiveProgress[quest.title] = progress
+        for i = 1, tonumber(GetNumQuestLeaderBoards(quest.row)) or 0 do
+            local objective = pfDatabase:GetQuestLogObjective(i, quest.row)
+            if objective then progress[objective.name] = objective end
         end
     end
     for _, quests in pairs(myQuestMappings) do
@@ -1029,7 +985,7 @@ local function HookGameTooltip()
         if not hasData then return end
 
         AddQuestGroupLines(GameTooltip, BuildQuestGroups(unitName), function(questName)
-            for qid = 1, GetNumQuestLogEntries() do
+            for qid = 1, 40 do -- includes quests under collapsed headers
                 if pfQuestCompat.GetQuestLogTitle(qid) == questName then
                     return true
                 end
@@ -1062,7 +1018,7 @@ local function HookPfQuestTooltip()
 
 
         if meta["quest"] and inParty and featureEnabled and targetKey then
-            for qid = 1, GetNumQuestLogEntries() do
+            for qid = 1, 40 do -- includes quests under collapsed headers
                 local qtitle, _, _, _, _, complete = pfQuestCompat.GetQuestLogTitle(qid)
 
                 if meta["quest"] == qtitle then

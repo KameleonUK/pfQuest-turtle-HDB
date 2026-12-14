@@ -1,107 +1,44 @@
 if PFQUESTTURTLE_CLASSICAPI_MISSING then return end
 local objectiveState = {}
 
-local function GetQuestIdByTitle(questTitle)
-    if not questTitle or not pfDB or not pfDB["quests"] or not pfDB["quests"]["enUS"] then
-        return nil
-    end
-
-    for questId, localizedData in pairs(pfDB["quests"]["enUS"]) do
-        if localizedData["T"] == questTitle then
-            return questId
-        end
-    end
-
-    return nil
-end
-
+-- Finds the quest and objective behind a progress message, for example
+-- "Young Stranglethorn Tiger slain: 3/10". An unfinished objective is preferred,
+-- in case two quests ask for the same thing.
 local function FindQuestForObjective(objectiveName)
-    local originalSelection = GetQuestLogSelection()
-    local numQuestLogEntries = GetNumQuestLogEntries()
+    objectiveName = string.lower(objectiveName)
+    local best, bestQuest, bestScore
 
-    for i = 1, numQuestLogEntries do
-        local questTitle, level, questTag, isHeader = pfQuestCompat.GetQuestLogTitle(i)
-
-        if not isHeader and questTitle then
-            SelectQuestLogEntry(i)
-            local numObjectives = GetNumQuestLeaderBoards()
-
-            for j = 1, numObjectives do
-                local description = GetQuestLogLeaderBoard(j)
-
-                if description then
-                    local _, _, objName = string.find(description, "(.*):%s*[-%d]+%s*/%s*[-%d]+%s*$")
-
-                    if objName and string.find(string.lower(objName), string.lower(objectiveName), 1, true) then
-                        SelectQuestLogEntry(originalSelection)
-                        return questTitle, GetQuestIdByTitle(questTitle)
-                    end
-                end
+    for _, quest in ipairs((pfDatabase:GetQuestLogRows())) do
+        for i = 1, tonumber(GetNumQuestLeaderBoards(quest.row)) or 0 do
+            local objective = pfDatabase:GetQuestLogObjective(i, quest.row)
+            local name = objective and string.lower(objective.name)
+            local score
+            if name == objectiveName then
+                score = 3
+            elseif name and string.find(name, objectiveName, 1, true) then
+                score = 1
+            end
+            if score and not objective.done then score = score + 1 end
+            if score and (not bestScore or score > bestScore) then
+                best, bestQuest, bestScore = objective, quest, score
             end
         end
     end
 
-    SelectQuestLogEntry(originalSelection)
-    return nil, nil
+    return bestQuest, best
 end
 
-local function GetQuestLink(questId, questTitle)
-    if not questId or not questTitle then return nil end
-    if not pfDB or not pfDB["quests"] or not pfDB["quests"]["data"] then return nil end
-
-    local questData = pfDB["quests"]["data"][questId]
-    local level = questData and questData["lvl"]
-    if not level then return nil end
-
-    return "|cffffff00|Hquest:" .. questId .. ":" .. level .. "|h[" .. questTitle .. "]|h|r"
+local function GetQuestLink(quest)
+    if not quest.id or pfQuest_config["questlinks"] ~= "1" then return quest.title end
+    return "|cffffff00|Hquest:" .. quest.id .. ":" .. (tonumber(quest.level) or 0) .. "|h[" .. quest.title .. "]|h|r"
 end
 
 local function BuildItemLink(itemId)
-    if not itemId or not pfDB or not pfDB["items"] or not pfDB["items"]["enUS"] then
-        return nil
-    end
-
-    local itemName = pfDB["items"]["enUS"][itemId]
+    local itemName, _, itemQuality = GetItemInfo(itemId)
     if not itemName then return nil end
 
-    local itemColor = "|cffffffff"
-    local _, _, itemQuality = GetItemInfo(itemId)
-    if itemQuality and ITEM_QUALITY_COLORS[itemQuality] then
-        local q = ITEM_QUALITY_COLORS[itemQuality]
-        itemColor = "|c" .. string.format("ff%02x%02x%02x", math.ceil(q.r * 255), math.ceil(q.g * 255), math.ceil(q.b * 255))
-    end
-
-    return itemColor .. "|Hitem:" .. itemId .. pfQuestCompat.itemsuffix .. "|h[" .. itemName .. "]|h|r"
-end
-
-local function GetItemIdForObjective(objectiveName, questId)
-    if questId and pfDB and pfDB["quests"] and pfDB["quests"]["data"] then
-        local questData = pfDB["quests"]["data"][questId]
-
-        if questData and questData["obj"] and questData["obj"]["I"] then
-            for _, itemId in pairs(questData["obj"]["I"]) do
-                local itemName = pfDB["items"] and pfDB["items"]["enUS"] and pfDB["items"]["enUS"][itemId]
-
-                if itemName and string.find(string.lower(objectiveName), string.lower(itemName), 1, true) then
-                    GetItemInfo(itemId)
-                    return itemId
-                end
-            end
-        end
-    end
-
-    local originalSelection = GetQuestLogSelection()
-    local questText = GetQuestLogQuestText()
-    if questText then
-        local _, _, itemId = string.find(questText, "item:(%d+)")
-        if itemId then
-            SelectQuestLogEntry(originalSelection)
-            return tonumber(itemId)
-        end
-    end
-
-    SelectQuestLogEntry(originalSelection)
-    return nil
+    local _, _, _, itemColor = GetItemQualityColor(itemQuality or 1)
+    return (itemColor or "|cffffffff") .. "|Hitem:" .. itemId .. pfQuestCompat.itemsuffix .. "|h[" .. itemName .. "]|h|r"
 end
 
 local pendingAnnounces = {}
@@ -154,9 +91,9 @@ local function OnQuestUpdate(message, previewOnly)
 
         objectiveState[itemName].lastCount = iNumItems
 
-        local questName, questId = FindQuestForObjective(itemName)
-        local questDisplay = (questId and GetQuestLink(questId, questName)) or questName
-        local itemId = GetItemIdForObjective(itemName, questId)
+        local quest, objective = FindQuestForObjective(itemName)
+        local questDisplay = quest and GetQuestLink(quest)
+        local itemId = objective and objective.kind == "I" and objective.id
 
         local isFinishing = false
         if stillNeeded < 1 then

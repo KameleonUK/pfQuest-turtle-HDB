@@ -13,8 +13,11 @@ local NAME_REGION_INDEX = 3
 local objectiveScanGeneration = 0
 local UpdateAllNameplates
 
+-- As on the map, an unknown or zero chance is not filtered out: those are
+-- often scripted drops.
 local function MeetsDropThreshold(chance)
-    return (tonumber(chance) or 0) >= (tonumber(pfQuest_config and pfQuest_config.mindropchance) or 0)
+    chance = tonumber(chance) or 0
+    return chance <= 0 or chance >= (tonumber(pfQuest_config and pfQuest_config.mindropchance) or 0)
 end
 
 local function ScanQuestObjectives()
@@ -35,73 +38,20 @@ local function ScanQuestObjectives()
 
     local activeQuests = {}
     local unresolvedRows = 0
-    for qid = 1, GetNumQuestLogEntries() do
-        local questTitle, _, _, isHeader, _, complete = pfQuestCompat.GetQuestLogTitle(qid)
-        if questTitle and not isHeader and complete ~= 1 then
-            -- Accepting a quest can refresh this scan while the Quest Log is
-            -- visible. Avoid selecting hidden rows during ID resolution so
-            -- collapsed categories remain closed.
-            local questId
-            -- pfQuest has already resolved active rows while maintaining its
-            -- quest log. Reuse that canonical ID instead of restarting an HDB
-            -- title lookup here; the asynchronous index can still be warming
-            -- up during login and would otherwise leave every icon unindexed.
-            for activeId, state in pairs(pfQuest.questlog or {}) do
-                if type(activeId) == "number" and state and state.qlogid == qid
-                  and state.title == questTitle then
-                    questId = activeId
-                    break
+    for _, quest in ipairs((pfDatabase:GetQuestLogRows())) do
+        if not quest.complete then
+            if quest.id then
+                activeQuests[quest.id] = {}
+                for i = 1, tonumber(GetNumQuestLeaderBoards(quest.row)) or 0 do
+                    local objective = pfDatabase:GetQuestLogObjective(i, quest.row)
+                    if objective and not objective.done then
+                        -- used by the Lua database search below
+                        objective.objective = objective.name
+                        table.insert(activeQuests[quest.id], objective)
+                    end
                 end
-            end
-            if not questId then
-                local preserveSelection = QuestLogFrame and QuestLogFrame:IsShown()
-                local questIds = pfDatabase:GetQuestIDs(qid, preserveSelection)
-                questId = questIds and tonumber(questIds[1])
-            end
-            if questId then
-                activeQuests[questId] = {}
             else
                 unresolvedRows = unresolvedRows + 1
-            end
-            local numObjectives = GetNumQuestLeaderBoards(qid)
-
-            for i = 1, numObjectives do
-                local text, objType, finished = GetQuestLogLeaderBoard(i, qid)
-                if text and finished ~= true and finished ~= 1 then
-                    -- The raw leaderboard text follows the client's localized
-                    -- QUEST_MONSTERS_KILLED/QUEST_OBJECTS_FOUND templates, whose
-                    -- numbered placeholders (%1/%2/%3) some clients physically
-                    -- reorder. A plain "name: current/total" regex silently
-                    -- fails whenever a quest's format is reordered, so that
-                    -- quest's monster never gets a nameplate icon. Use cmatch,
-                    -- which resolves captures by their logical %N$ position
-                    -- instead of physical order (same fix already applied to
-                    -- map.lua/database.lua for the equivalent tooltip bug).
-                    local objName, current, total
-                    local format = objType == "monster" and QUEST_MONSTERS_KILLED
-                      or (objType == "item" or objType == "object") and QUEST_OBJECTS_FOUND
-                    if format and pfUI and pfUI.api and pfUI.api.cmatch then
-                        local ok, name, count, required = pcall(pfUI.api.cmatch, text, format)
-                        if ok then objName, current, total = name, count, required end
-                    end
-                    -- Turtle and UI replacements can expose nonstandard
-                    -- objective types or omit legacy string helpers. Retain
-                    -- the proven vanilla layout as a safe fallback so one
-                    -- parser mismatch cannot empty every nameplate icon.
-                    if not objName then
-                        _, _, objName, current, total = string.find(
-                          text, "(.*):%s*(%d+)%s*/%s*(%d+)"
-                        )
-                    end
-                    if objName and questId then
-                        objName = string.gsub(objName, "^%s*(.-)%s*$", "%1")
-                        table.insert(activeQuests[questId], {
-                            objective = objName,
-                            current = tonumber(current),
-                            total = tonumber(total)
-                        })
-                    end
-                end
             end
         end
     end
@@ -121,17 +71,12 @@ local function ScanQuestObjectives()
                     for _, target in ipairs(records) do
                         if target.phase == "obj" and target.targetKind == "U" and target.title then
                             for _, activeObj in ipairs(currentObjectives) do
-                                local objective = activeObj.objective
-                                if type(objective) == "string" and (activeObj.current or 0) < (activeObj.total or 0) then
-                                    if target.originKind == "I" and MeetsDropThreshold(target.chance) and target.itemTitle
-                                      and string.find(objective, target.itemTitle, 1, true) then
+                                if activeObj.current < activeObj.total
+                                  and pfDatabase:ObjectiveMatchesTarget(activeObj, target) then
+                                    if target.originKind ~= "I" then
+                                        questObjectives[target.title] = SWORD_ICON
+                                    elseif MeetsDropThreshold(target.chance) then
                                         questObjectives[target.title] = BAG_ICON
-                                    elseif (target.originKind or target.targetKind) == "U" then
-                                        local objectiveBase = string.gsub(objective, " slain$", "")
-                                        objectiveBase = string.gsub(objectiveBase, " killed$", "")
-                                        if objectiveBase == target.title or string.find(objective, target.title, 1, true) then
-                                            questObjectives[target.title] = SWORD_ICON
-                                        end
                                     end
                                 end
                             end
