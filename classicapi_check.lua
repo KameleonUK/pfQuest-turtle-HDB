@@ -7,6 +7,9 @@ local REQUIRED = {
   "C_QuestLog.GetAllCompletedQuestIDs",
   "QueryQuestsCompleted",
   "C_Timer.NewTimer",
+  "IsLeftControlKeyDown",
+  "IsRightControlKeyDown",
+  "hooksecurefunc",
 }
 
 local function resolve(path)

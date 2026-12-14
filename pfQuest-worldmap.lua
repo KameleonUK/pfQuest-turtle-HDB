@@ -245,6 +245,15 @@ end
 local directExplorationBounds = {}
 local directExplorationKnown = {}
 
+-- The core saves the new state of the player's zone. Forget the older copy here.
+local explorationEvents = CreateFrame("Frame")
+explorationEvents:RegisterEvent("MAP_EXPLORATION_UPDATED")
+explorationEvents:SetScript("OnEvent", function()
+    local zoneID = pfMap:GetPlayerMapID()
+    if not zoneID then return end
+    directExplorationBounds[zoneID], directExplorationKnown[zoneID] = nil, nil
+end)
+
 local function GetExplorationBounds(zoneID, x, y)
     local exploredAreas = pfMap.exploredAreas
     if not exploredAreas then return nil, x, y end
@@ -353,9 +362,13 @@ end
 local explorationQueue, explorationQueueIndex, explorationQueueKey = {}, 1, nil
 local explorationElapsed, explorationRefreshElapsed = 0, 0
 local explorationChanged = false
+-- Only runs while zones are waiting in the queue
+local explorationWarmFrame = CreateFrame("Frame")
+explorationWarmFrame:Hide()
 
 local function QueueExplorationWarmup(continent, viewKey)
     if not (pfQuestCompat and pfQuestCompat.optional and pfQuestCompat.optional.mapExploration and pfMap.GetExploredBounds and pfMap.nodes) then return false end
+    explorationWarmFrame:Show()
     if explorationQueueKey == viewKey then return true end
 
     explorationQueue, explorationQueueIndex, explorationQueueKey = {}, 1, viewKey
@@ -380,9 +393,11 @@ local function QueueExplorationWarmup(continent, viewKey)
     return true
 end
 
-local explorationWarmFrame = CreateFrame("Frame")
 explorationWarmFrame:SetScript("OnUpdate", function()
-    if pfQuest_config["hideunexplored"] ~= "1" or explorationQueueIndex > table.getn(explorationQueue) then return end
+    if pfQuest_config["hideunexplored"] ~= "1" or explorationQueueIndex > table.getn(explorationQueue) then
+        this:Hide()
+        return
+    end
     explorationElapsed = explorationElapsed + (arg1 or 0)
     explorationRefreshElapsed = explorationRefreshElapsed + (arg1 or 0)
     if explorationElapsed < 0.05 then return end
@@ -471,65 +486,117 @@ local function ResizeContinentNode(frame)
     frame.hl:SetHeight(frame.defsize)
 end
 
+-- Apply a new map scale at most once a second: it changes constantly while the
+-- map window is being resized.
 local lastResize = 0
-local doResize = false
-
-local nodeResizeFrame = CreateFrame("Frame")
-nodeResizeFrame:SetScript("OnUpdate", function()
-    lastResize = lastResize + (arg1 or 0)
-    if doResize and lastResize >= 1 then
-        lastResize = 0
-        doResize = false
+local resizeTimer
+local function ResizeContinentNodes()
+    if resizeTimer then return end
+    resizeTimer = C_Timer.NewTimer(math.max(0.01, lastResize + 1 - GetTime()), function()
+        resizeTimer = nil
+        lastResize = GetTime()
 
         pfMap:UpdateNodes()
 
         local i = 1
-        if continentPins then
-            while continentPins[i] and continentPins[i]:IsShown() do
-                ResizeContinentNode(continentPins[i])
-                i = i + 1
-            end
+        while continentPins[i] and continentPins[i]:IsShown() do
+            ResizeContinentNode(continentPins[i])
+            i = i + 1
         end
-    end
-end)
-
-local function ResizeContinentNodes()
-    doResize = true
+    end)
 end
 
-local function OnMapScaleChanged(frame, scale, originalfunction)
-    originalfunction(frame, scale)
-
+local function OnMapScaleChanged()
     local newInverseScale = 1.0 / WorldMapButton:GetEffectiveScale()
     if (inverseMapScale ~= newInverseScale) then
         inverseMapScale = newInverseScale
         ResizeContinentNodes()
     end
 end
+hooksecurefunc(WorldMapFrame, "SetScale", OnMapScaleChanged)
+hooksecurefunc(WorldMapDetailFrame, "SetScale", OnMapScaleChanged)
+hooksecurefunc(WorldMapButton, "SetScale", OnMapScaleChanged)
 
-local originalWorldMapFrame_SetScale = WorldMapFrame.SetScale
-WorldMapFrame.SetScale = function(frame, scale)
-    OnMapScaleChanged(frame, scale, originalWorldMapFrame_SetScale)
-end
-local originalWorldMapDetailFrame_SetScale = WorldMapDetailFrame.SetScale
-WorldMapDetailFrame.SetScale = function(frame, scale)
-    OnMapScaleChanged(frame, scale, originalWorldMapDetailFrame_SetScale)
-end
-local originalWorldMapButton_SetScale = WorldMapButton.SetScale
-WorldMapButton.SetScale = function(frame, scale)
-    OnMapScaleChanged(frame, scale, originalWorldMapButton_SetScale)
-end
+-- Click-through pins leave the mouse to the map until Ctrl is held, so they get no
+-- OnEnter. One driver checks the cursor against all visible ones; it only runs
+-- while the map is open.
+local hoverPins = {} -- visible click-through pins
+local controlDown = false
+local hoverX, hoverY, hoverRecheckAt
 
--- Share expensive native input queries across dense continent pin sets.
-local interactionInputAt, interactionControl, interactionX, interactionY = 0, false, 0, 0
-local function ReadContinentInteractionInput(now)
-    if now >= interactionInputAt then
-        interactionInputAt = now + 0.05
-        interactionControl = IsControlKeyDown()
-        interactionX, interactionY = GetCursorPosition()
+local function SetPinMouse(pin, enabled)
+    if pin.mouseEnabled == enabled then return end
+    pin.mouseEnabled = enabled
+    pin:EnableMouse(enabled)
+    if enabled then
+        pin:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    else
+        pin:RegisterForClicks()
     end
-    return interactionControl, interactionX, interactionY
 end
+
+local function TrackContinentPin(pin)
+    if not pin.clickThrough then return end
+    hoverPins[pin] = true
+    hoverRecheckAt = nil
+    SetPinMouse(pin, controlDown)
+end
+
+local function SetPinHovered(pin, over)
+    if over == (pin.wasMouseOver and true or false) then return end
+    pin.wasMouseOver = over
+    -- the shared handlers read the pin from the global `this`
+    local previous = this
+    this = pin
+    if over then
+        if pin.node then pfMap.NodeEnter() end
+    else
+        pin.pulse, pin.mod = 1, 1
+        pin:SetWidth(pin.defsize)
+        pin:SetHeight(pin.defsize)
+        pfMap.NodeLeave()
+    end
+    this = previous
+end
+
+local hoverDriver = CreateFrame("Frame", nil, WorldMapButton)
+hoverDriver:RegisterEvent("MODIFIER_STATE_CHANGED")
+hoverDriver:SetScript("OnEvent", function()
+    local down = IsLeftControlKeyDown() or IsRightControlKeyDown()
+    down = down and down ~= 0 and true or false
+    if down == controlDown then return end
+    controlDown = down
+    for pin in pairs(hoverPins) do SetPinMouse(pin, down) end
+end)
+hoverDriver:SetScript("OnUpdate", function()
+    local now = GetTime()
+    if now < (this.tick or 0) then return end
+    this.tick = now + 0.05
+
+    -- A still cursor only needs a new check now and then, when pins change.
+    local x, y = GetCursorPosition()
+    if x == hoverX and y == hoverY and hoverRecheckAt and now < hoverRecheckAt then return end
+    hoverX, hoverY, hoverRecheckAt = x, y, now + 0.25
+
+    local scale = WorldMapButton:GetEffectiveScale()
+    x, y = x / scale, y / scale
+    local entered, hovered
+    for pin in pairs(hoverPins) do
+        local left, right, top, bottom = pin:GetLeft(), pin:GetRight(), pin:GetTop(), pin:GetBottom()
+        local over = left and right and top and bottom
+            and x >= left and x <= right and y >= bottom and y <= top and true or false
+        if not over then
+            SetPinHovered(pin, false)
+        elseif pin.wasMouseOver then
+            hovered = true
+        else
+            entered = pin
+        end
+    end
+    -- Last, so that leaving one pin cannot clear the highlight of the next.
+    -- Where pins overlap, the first one keeps its tooltip.
+    if entered and not hovered then SetPinHovered(entered, true) end
+end)
 
 local function ConfigureContinentPinInteraction(pin, force)
     local clickThrough = pfQuest_config["continentClickThrough"] == "1"
@@ -537,8 +604,6 @@ local function ConfigureContinentPinInteraction(pin, force)
     pin.clickThrough = clickThrough
 
     if clickThrough then
-        pin:EnableMouse(false)
-        pin:RegisterForClicks()
         pin:SetScript("OnEnter", nil)
         pin:SetScript("OnLeave", nil)
         pin:SetScript("OnClick", function()
@@ -546,44 +611,13 @@ local function ConfigureContinentPinInteraction(pin, force)
                 pfMap.NodeClick()
             end
         end)
-        pin:SetScript("OnUpdate", function()
-            local now = GetTime()
-            if now < (this.interactionAt or 0) then return end
-            this.interactionAt = now + 0.05
-            if not this:IsVisible() then return end
-            local control, x, y = ReadContinentInteractionInput(now)
-            if control then
-                if not this.mouseEnabled then
-                    this:EnableMouse(true)
-                    this:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-                    this.mouseEnabled = true
-                end
-            elseif this.mouseEnabled ~= false then
-                this:EnableMouse(false)
-                this:RegisterForClicks()
-                this.mouseEnabled = false
-            end
-
-            local scale = this:GetEffectiveScale()
-            x, y = x / scale, y / scale
-            local left, right, top, bottom = this:GetLeft(), this:GetRight(), this:GetTop(), this:GetBottom()
-            local over = left and right and top and bottom and x >= left and x <= right and y >= bottom and y <= top
-            if over and not this.wasMouseOver then
-                if this.node then pfMap.NodeEnter() end
-                this.wasMouseOver = true
-            elseif not over and this.wasMouseOver then
-                this.pulse, this.mod = 1, 1
-                this:SetWidth(this.defsize)
-                this:SetHeight(this.defsize)
-                pfMap.NodeLeave()
-                this.wasMouseOver = false
-            end
-        end)
+        pin.mouseEnabled = nil
+        SetPinMouse(pin, controlDown)
+        if pin:IsVisible() then TrackContinentPin(pin) end
     else
-        pin:EnableMouse(true)
-        pin:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-        pin.mouseEnabled = true
-        pin:SetScript("OnUpdate", nil)
+        hoverPins[pin] = nil
+        pin.mouseEnabled = nil
+        SetPinMouse(pin, true)
         pin:SetScript("OnEnter", function()
             if this.node then pfMap.NodeEnter() end
             this.wasMouseOver = true
@@ -607,7 +641,9 @@ local function CreateContinentPin(index, prepared)
         local name = prepared and ("pfQuestPreparedContinent" .. prepared.continent .. "Pin") or "pfQuestContinentPin"
         local pin = CreateFrame("Button", name .. index, prepared and prepared.parent or WorldMapButton)
         pin.worldmap = true
+        pin:SetScript("OnShow", function() TrackContinentPin(this) end)
         pin:SetScript("OnHide", function()
+            hoverPins[this] = nil
             if pfMap.ReleaseNodeTooltip then pfMap:ReleaseNodeTooltip(this) end
             this.wasMouseOver = false
         end)
@@ -1402,15 +1438,13 @@ if pfQuest_defconfig and pfQuest_config then ExtendPfQuestConfig() end
 -- On enhanced clients begin warming while the player is in the world, before
 -- they open a continent map. The small delay lets pfQuest finish populating
 -- its node tables after login.
+local function StartWarmup()
+    if pfQuest_config["hideunexplored"] == "1" and not QueueExplorationWarmup(0, "startup") then
+        C_Timer.NewTimer(2, StartWarmup)
+    end
+end
 local startupWarmFrame = CreateFrame("Frame")
 startupWarmFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 startupWarmFrame:SetScript("OnEvent", function()
-    this.warmAt = GetTime() + 3
-end)
-startupWarmFrame:SetScript("OnUpdate", function()
-    if not this.warmAt or this.warmAt > GetTime() then return end
-    this.warmAt = nil
-    if pfQuest_config["hideunexplored"] == "1" and not QueueExplorationWarmup(0, "startup") then
-        this.warmAt = GetTime() + 2
-    end
+    C_Timer.NewTimer(3, StartWarmup)
 end)

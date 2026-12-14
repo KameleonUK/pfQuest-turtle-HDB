@@ -93,6 +93,19 @@ local originalArrowOnUpdate = pfQuest.route.arrow:GetScript("OnUpdate")
 local corpseMessage = ""
 local wasDeadLastFrame = false
 
+-- The corpse's position on the player's map, or 0, 0. The client only gives it for
+-- the map on display, so remember it while another map is browsed.
+local corpseMap, corpseX, corpseY
+local function GetCorpsePosition()
+    local map = pfMap:GetPlayerMapID()
+    if pfMap:GetMapID() == map then
+        corpseMap = map
+        corpseX, corpseY = GetCorpseMapPosition()
+    end
+    if corpseMap ~= map then return 0, 0 end
+    return corpseX or 0, corpseY or 0
+end
+
 pfQuest.route.arrow:SetScript("OnUpdate", function()
     if not this.parent then return end
 
@@ -111,17 +124,13 @@ pfQuest.route.arrow:SetScript("OnUpdate", function()
             wasDeadLastFrame = true
         end
 
-        -- Corpse and player positions are relative to the map being viewed. Keep
-        -- the last direction while another zone is browsed.
-        if pfMap.browsingOtherZone then return end
+        if (this.corpseTick or 0) > GetTime() then return end
+        this.corpseTick = GetTime() + 0.05
 
-        local cx, cy = GetCorpseMapPosition()
-        local xplayer, yplayer = GetPlayerMapPosition("player")
+        local cx, cy = GetCorpsePosition()
+        local xplayer, yplayer = pfMap:GetPlayerPosition()
         -- coords are 0-1; 0,0 means "not on this map" (e.g. inside an instance)
-        if cx and cy and (cx > 0 or cy > 0) and (xplayer > 0 or yplayer > 0) then
-            if (this.corpseTick or 0) > GetTime() then return end
-            this.corpseTick = GetTime() + 0.05
-
+        if (cx > 0 or cy > 0) and (xplayer > 0 or yplayer > 0) then
             local dx = (cx - xplayer) * 100 * 1.5
             local dy = (cy - yplayer) * 100
 
@@ -156,6 +165,7 @@ pfQuest.route.arrow:SetScript("OnUpdate", function()
         if wasDeadLastFrame then
             wasDeadLastFrame = false
             corpseMessage = ""
+            corpseMap = nil
             this:InvalidateTarget()
         end
     end
@@ -181,11 +191,11 @@ corpseWatcher:SetScript("OnUpdate", function()
         this:Hide()
         return
     end
-    if pfQuest_config["arrow"] ~= "1" or pfQuest.route.arrow:IsShown() or pfMap.browsingOtherZone then return end
+    if pfQuest_config["arrow"] ~= "1" or pfQuest.route.arrow:IsShown() then return end
 
-    local cx, cy = GetCorpseMapPosition()
-    local px, py = GetPlayerMapPosition("player")
-    if cx and cy and (cx > 0 or cy > 0) and (px > 0 or py > 0) then
+    local cx, cy = GetCorpsePosition()
+    local px, py = pfMap:GetPlayerPosition()
+    if (cx > 0 or cy > 0) and (px > 0 or py > 0) then
         pfQuest.route.arrow:Show()
     end
 end)

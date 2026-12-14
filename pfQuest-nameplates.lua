@@ -374,35 +374,26 @@ end
 local ticker
 local StartNameplateWatcher
 local StopNameplateWatcher
+local QueueObjectiveScan
 
-local configMonitor = CreateFrame("Frame")
 local lastEnabled = "1"
 
-local function StartConfigMonitor()
-    configMonitor.elapsed = 0
-    configMonitor:SetScript("OnUpdate", function()
-        this.elapsed = (this.elapsed or 0) + arg1
-        if this.elapsed >= 0.5 then
-            if pfQuest_config then
-                local currentEnabled = pfQuest_config["nameplatesEnabled"] or "1"
+-- Starts or stops everything after the setting changed
+local function ApplyNameplateSetting()
+    local currentEnabled = pfQuest_config["nameplatesEnabled"] or "1"
+    if currentEnabled == lastEnabled then return end
+    lastEnabled = currentEnabled
 
-                if currentEnabled ~= lastEnabled then
-                    lastEnabled = currentEnabled
-
-                    if currentEnabled == "1" then
-                        StartNameplateWatcher()
-                        UpdateAllNameplates()
-                    else
-                        StopNameplateWatcher()
-                        for frame in pairs(iconFrames) do
-                            RemoveIconFrame(frame)
-                        end
-                    end
-                end
-            end
-            this.elapsed = 0
+    if currentEnabled == "1" then
+        StartNameplateWatcher()
+        QueueObjectiveScan()
+        UpdateAllNameplates()
+    else
+        StopNameplateWatcher()
+        for frame in pairs(iconFrames) do
+            RemoveIconFrame(frame)
         end
-    end)
+    end
 end
 
 local lastNumChildren = 0
@@ -448,8 +439,6 @@ StartNameplateWatcher = function()
                 this.elapsed = 0
             end
         end)
-
-        StartConfigMonitor()
         return
     end
 
@@ -474,8 +463,6 @@ StartNameplateWatcher = function()
             this.elapsed = 0
         end
     end)
-
-    StartConfigMonitor()
 end
 
 StopNameplateWatcher = function()
@@ -487,8 +474,6 @@ StopNameplateWatcher = function()
         ticker:SetScript("OnUpdate", nil)
         ticker = nil
     end
-
-    -- Keep the config monitor alive so the checkbox can enable us again.
 end
 
 local eventFrame = CreateFrame("Frame")
@@ -497,7 +482,7 @@ eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 eventFrame:RegisterEvent("ZONE_CHANGED")
 eventFrame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 local objectiveScan = CreateFrame("Frame")
-local function QueueObjectiveScan()
+QueueObjectiveScan = function()
     if objectiveScan:GetScript("OnUpdate") then return end
     objectiveScan.elapsed = 0
     objectiveScan.attempts = 0
@@ -584,7 +569,9 @@ local function HookConfigWindow()
                 originalOnHide()
             end
             RedrawAllIcons()
+            ApplyNameplateSetting()
         end)
+        pfQuestConfig.onToggle["nameplatesEnabled"] = ApplyNameplateSetting
     end
 end
 
@@ -595,7 +582,6 @@ local function InitializeNameplates()
     ExtendPfQuestConfig()
     HookConfigWindow()
     lastEnabled = pfQuest_config["nameplatesEnabled"]
-    StartConfigMonitor()
     if lastEnabled == "1" then StartNameplateWatcher() end
     QueueObjectiveScan()
 end
@@ -720,16 +706,12 @@ SlashCmdList["PFQUESTNP"] = function(msg)
     elseif msg == "on" then
         if not pfQuest_config then pfQuest_config = {} end
         pfQuest_config["nameplatesEnabled"] = "1"
-        StartNameplateWatcher()
-        UpdateAllNameplates()
+        ApplyNameplateSetting()
         DEFAULT_CHAT_FRAME:AddMessage("|cff33ffccpfQuest-turtle:|r Nameplate icons enabled")
     elseif msg == "off" then
         if not pfQuest_config then pfQuest_config = {} end
         pfQuest_config["nameplatesEnabled"] = "0"
-        StopNameplateWatcher()
-        for frame in pairs(iconFrames) do
-            RemoveIconFrame(frame)
-        end
+        ApplyNameplateSetting()
         DEFAULT_CHAT_FRAME:AddMessage("|cff33ffccpfQuest-turtle:|r Nameplate icons disabled")
     else
         DEFAULT_CHAT_FRAME:AddMessage("|cff33ffccpfQuest-turtle Nameplates:|r")
