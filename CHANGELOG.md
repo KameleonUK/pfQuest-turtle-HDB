@@ -1,5 +1,14 @@
 # pfQuest Turtle patch notes
 
+## 0.2.0-beta.6-classicapi.1 — 2026-12-14
+
+- Automatic questing skips gray quests at every NPC, accepts quests and escorts that party members share, and never picks a reward, pays gold or donates cloth.
+- Nameplate quest icons appear with the nameplate and are matched by creature ID.
+- Announcements contain quest and item links.
+- The rare loot window loads item icons on request, and its filters work in every language.
+- The arrow to your corpse also works without an active route.
+- Removed /pfqnp on|off and the /db announce switches. They are settings now.
+
 ## 0.2.0-beta.4 — 2026-10-14
 
 - Removed the overriding Turtle prerequisite from Q2975 so the Feralas breadcrumb correction also applies to the combined dataset.

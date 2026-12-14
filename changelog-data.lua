@@ -3,6 +3,14 @@ if PFQUESTTURTLE_CLASSICAPI_MISSING then return end
 if not pfQuestChangelog then return end
 -- Published history and explicitly labeled development notes.
 pfQuestChangelog:Register("pfQuest-turtle", {
+{ ["version"] = "0.2.0-beta.6-classicapi.1", ["date"] = "2026-12-14", ["update"] = "classicapi.1", ["notes"] = {
+"Automatic questing skips gray quests at every NPC, accepts quests and escorts that party members share, and never picks a reward, pays gold or donates cloth.",
+"Nameplate quest icons appear with the nameplate and are matched by creature ID.",
+"Announcements contain quest and item links.",
+"The rare loot window loads item icons on request, and its filters work in every language.",
+"The arrow to your corpse also works without an active route.",
+"Removed /pfqnp on|off and the /db announce switches. They are settings now."
+} },
 { ["version"] = "0.2.0-beta.6", ["date"] = "2026-10-23", ["notes"] = {
 "Corrected Weapons of Spirit to require both prerequisite branches.",
 "Restored Family Above All hut/nest markers and Lard Lost His Lunch basket marker.",
