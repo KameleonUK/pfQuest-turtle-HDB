@@ -122,81 +122,43 @@ end
 -- Reload all pfQuest internal database shortcuts
 pfDatabase:Reload()
 
-local function strsplit(delimiter, subject)
-  if not subject then return nil end
-  local delimiter, fields = delimiter or ":", {}
-  local pattern = string.format("([^%s]+)", delimiter)
-  string.gsub(subject, pattern, function(c) fields[table.getn(fields)+1] = c end)
-  return unpack(fields)
-end
+-- Turtle servers send the list of completed quests after login, after each
+-- turn-in and on request. ClassicAPI reads it and fires QUEST_QUERY_COMPLETE.
+-- The list leaves out repeatable quests, so it is only ever merged.
+local completed = CreateFrame("Frame")
+local requestTimer, mergeTimer
 
--- Complete quest id including all pre quests
-local function complete(history, qid)
-  -- ignore empty or broken questid
-  if not qid or not tonumber(qid) then return end
+local function MergeServerList()
+  mergeTimer = nil
+  local ids = C_QuestLog.GetAllCompletedQuestIDs()
+  local count = table.getn(ids)
+  -- The list is empty until the first copy arrives.
+  if count == 0 then return end
 
-  -- mark quest as complete
-  local time = pfQuest_history[qid] and pfQuest_history[qid][1] or 0
-  local level = pfQuest_history[qid] and pfQuest_history[qid][2] or 0
-  history[qid] = { time, level }
-
-  -- complete all quests that are closed by the selcted one
-  local close = pfDB["quests"]["data"][qid] and pfDB["quests"]["data"][qid]["close"]
-  if close then
-    for _, qid in pairs(close) do
-      if not history[qid] then complete(history, qid) end
-    end
-  end
-
-  -- make sure all prequests are marked as done aswell
-  local prequests = pfDB["quests"]["data"][qid] and pfDB["quests"]["data"][qid]["pre"]
-  if prequests then
-    for _, qid in pairs(prequests) do
-      if not history[qid] then complete(history, qid) end
-    end
+  local added = pfDatabase:MergeCompletedQuests(ids)
+  if requestTimer then
+    requestTimer:Cancel()
+    requestTimer = nil
+    DEFAULT_CHAT_FRAME:AddMessage("|cff33ffccpf|cffffffffQuest|r: The server lists " .. count
+      .. " completed quests. " .. added .. " were new to your history.")
   end
 end
 
--- Add function to query for quest completion
-local query = CreateFrame("Frame")
-query:Hide()
-
-query:SetScript("OnEvent", function()
-  if arg1 == "TWQUEST" then
-    for _, qid in pairs({strsplit(" ", arg2)}) do
-      complete(this.history, tonumber(qid))
-    end
-  end
-end)
-
-query:SetScript("OnShow", function()
-  this.history = {}
-  this.time = GetTime()
-  this:RegisterEvent("CHAT_MSG_ADDON")
-  SendChatMessage(".queststatus", "GUILD")
-end)
-
-query:SetScript("OnHide", function()
-  this:UnregisterEvent("CHAT_MSG_ADDON")
-
-  local count = 0
-  for qid in pairs(this.history) do count = count + 1 end
-
-  DEFAULT_CHAT_FRAME:AddMessage("|cff33ffccpf|cffffffffQuest|r: A total of " .. count .. " quests have been marked as completed.")
-
-  pfQuest_history = this.history
-  this.history = nil
-
-  pfQuest:ResetAll()
-end)
-
-query:SetScript("OnUpdate", function()
-  if GetTime() > this.time + 3 then this:Hide() end
+completed:RegisterEvent("QUEST_QUERY_COMPLETE")
+completed:RegisterEvent("PLAYER_ENTERING_WORLD") -- the list survives a /reload
+completed:SetScript("OnEvent", function()
+  -- Let QUEST_TURNED_IN record its date and level first.
+  if not mergeTimer then mergeTimer = C_Timer.NewTimer(0.5, MergeServerList) end
 end)
 
 function pfDatabase:QueryServer()
   DEFAULT_CHAT_FRAME:AddMessage("|cff33ffccpf|cffffffffQuest|r: Receiving quest data from server...")
-  query:Show()
+  if requestTimer then requestTimer:Cancel() end
+  requestTimer = C_Timer.NewTimer(10, function()
+    requestTimer = nil
+    DEFAULT_CHAT_FRAME:AddMessage("|cff33ffccpf|cffffffffQuest|r: The server did not answer. Your quest history is unchanged.")
+  end)
+  QueryQuestsCompleted()
 end
 
 -- Automatically clear quest cache if new turtle quests have been found
