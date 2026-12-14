@@ -601,6 +601,15 @@ pfDatabase.BuildQuestDescription = function(self, meta)
   return originalBuildQuestDescription(self, meta)
 end
 
+-- Cloth donations to a city's quartermaster, including the repeatable ones
+function pfDatabase:IsClothDonation(title)
+  return title and (
+    string.find(title, "A Donation of Wool") or string.find(title, "A Donation of Silk") or
+    string.find(title, "A Donation of Mageweave") or string.find(title, "A Donation of Runecloth") or
+    string.find(title, "Additional Runecloth")
+  ) and true or false
+end
+
 -- Extend QuestFilter with a few title-based quest hide options (settings
 -- added in pfQuest-worldmap.lua's "Quest Filters" section)
 local function PassesTurtleTitleFilters(title)
@@ -612,11 +621,7 @@ local function PassesTurtleTitleFilters(title)
     string.find(title, "Call to Skirmish")
   ) then return false end
 
-  if pfQuest_config["hideDonationQuests"] == "1" and (
-    string.find(title, "A Donation of Wool") or string.find(title, "A Donation of Silk") or
-    string.find(title, "A Donation of Mageweave") or string.find(title, "A Donation of Runecloth") or
-    string.find(title, "Additional Runecloth")
-  ) then return false end
+  if pfQuest_config["hideDonationQuests"] == "1" and pfDatabase:IsClothDonation(title) then return false end
 
   if pfQuest_config["hideChickenQuests"] == "1" and string.find(title, "CLUCK!") then return false end
 
