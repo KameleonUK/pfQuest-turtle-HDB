@@ -1,3 +1,4 @@
+if PFQUESTTURTLE_CLASSICAPI_MISSING then return end
 -- The client can select Timbermaw Tunnels while the player is still outside
 -- its rectangle at the Felwood entrance. Felwood retains a valid position.
 pfMap.playerPositionFallbackMaps = pfMap.playerPositionFallbackMaps or {}

@@ -1,3 +1,4 @@
+if PFQUESTTURTLE_CLASSICAPI_MISSING then return end
 local objectiveState = {}
 
 local function GetQuestIdByTitle(questTitle)

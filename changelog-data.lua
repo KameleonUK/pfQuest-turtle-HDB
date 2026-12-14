@@ -1,3 +1,4 @@
+if PFQUESTTURTLE_CLASSICAPI_MISSING then return end
 -- Older base addons do not expose the changelog yet.
 if not pfQuestChangelog then return end
 -- Published history and explicitly labeled development notes.

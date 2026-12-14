@@ -1,3 +1,4 @@
+if PFQUESTTURTLE_CLASSICAPI_MISSING then return end
 local function RebuildConfigUI()
     if not pfQuestConfig or not pfQuestConfig.RebuildConfigUI then
         return false

@@ -1,3 +1,4 @@
+if PFQUESTTURTLE_CLASSICAPI_MISSING then return end
 -- Turtle WoW Survival tree tracking extension.
 pfDatabase.metaSkillRelations = pfDatabase.metaSkillRelations or {}
 pfDatabase.metaSkillRelations["trees"] = true

@@ -1,0 +1,33 @@
+## Interface: 11200
+## Title: |cff33ffccpf|cffffffffQuest-turtle |cff00aeff[HDB] |cffc8a2c8(Requires Classic API)|r
+## Author: Shagu, Rivi & Heallios
+## Contributors: Gurky, Antealis, HumbleKagu, KasVital, Haaxor1689, IcemanHHW, fatpowaranga, Bennylavaa
+## Notes: A TurtleWoW DB extension for pfQuest
+## Version: 0.2.0-beta.6
+## Dependencies: pfQuest
+## SavedVariables: pfQuest_turtlecount
+
+classicapi_check.lua
+
+provider\core.lua
+
+init\data-turtle.xml
+init\enUS-turtle.xml
+
+overwrites.lua
+
+patchtable.lua
+pfQuest-trees.lua
+
+pfquest-arrow.lua
+pfQuest-config.lua
+pfQuest-worldmap.lua
+pfQuest-lootpanel.lua
+pfquest-questlog.lua
+pfQuest-updater.lua
+pfQuest-nameplates.lua
+pfQuest-announce.lua
+pfQuest-partyprogress.lua
+pfQuest-config-resize.lua
+
+changelog-data.lua

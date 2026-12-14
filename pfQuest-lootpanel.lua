@@ -1,3 +1,4 @@
+if PFQUESTTURTLE_CLASSICAPI_MISSING then return end
 local GRID_COLUMNS = 6
 local ICON_SIZE = 26
 local ICON_PADDING = 6

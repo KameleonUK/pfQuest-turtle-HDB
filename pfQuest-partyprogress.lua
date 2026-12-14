@@ -1,3 +1,4 @@
+if PFQUESTTURTLE_CLASSICAPI_MISSING then return end
 local partyQuestData = {}
 local myQuestMappings = {}
 local lastBroadcastState = {}

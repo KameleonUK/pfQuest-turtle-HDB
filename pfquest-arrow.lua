@@ -1,3 +1,4 @@
+if PFQUESTTURTLE_CLASSICAPI_MISSING then return end
 local function ExtendPfQuestConfig()
     for _, entry in pairs(pfQuest_defconfig) do
         if entry.config == "arrowscale" then

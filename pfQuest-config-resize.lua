@@ -1,3 +1,4 @@
+if PFQUESTTURTLE_CLASSICAPI_MISSING then return end
 -- Standalone resize/zoom support for the pfQuest configuration window.
 -- Keep this module last in the TOC so it can be copied to another branch as-is.
 

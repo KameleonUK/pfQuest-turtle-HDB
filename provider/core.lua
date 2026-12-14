@@ -1,3 +1,4 @@
+if PFQUESTTURTLE_CLASSICAPI_MISSING then return end
 -- Native asynchronous SQLite provider used by pfQuest's HDB adapter.
 -- Embedded providers replace the legacy separate provider addon.
 local addon = CreateFrame("Frame")
