@@ -1,5 +1,9 @@
 # pfQuest Turtle patch notes
 
+## 0.2.0-beta.6-classicapi.2 — 2026-12-14
+
+- No changes to this addon. See the pfQuest notes.
+
 ## 0.2.0-beta.6-classicapi.1 — 2026-12-14
 
 - Automatic questing skips gray quests at every NPC, accepts quests and escorts that party members share, and never picks a reward, pays gold or donates cloth.
