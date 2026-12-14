@@ -35,8 +35,7 @@ local function CleanupPartyData()
 end
 
 local function RebuildQuestMappings(onComplete)
-    local hdbAvailable = pfQuestHearthDB and type(pfQuestHearthDB.GetQuestObjectiveSummaryAsync or pfQuestHearthDB.GetQuestTargetsAsync) == "function"
-    if not hdbAvailable and (not pfDB or not pfDB["quests"] or not pfDB["quests"]["data"] or not pfDB["quests"]["enUS"]) then
+    if not pfQuestHearthDB then
         if onComplete then onComplete() end
         return
     end
@@ -59,208 +58,52 @@ local function RebuildQuestMappings(onComplete)
         end
     end
 
-    if hdbAvailable then
-        -- Fill a new table and swap it in at the end, so that tooltips never see a
-        -- half-built one and two overlapping rebuilds can't mix their entries.
-        local mappings = {}
-        local pending = 0
-        for _ in pairs(activeQuestIds) do pending = pending + 1 end
-        if pending == 0 then
-            myQuestMappings = mappings
-            if onComplete then onComplete() end
-            return
-        end
-
-        local function StoreMapping(targetName, questId, questTitle, activeObj, target)
-            mappings[targetName] = mappings[targetName] or {}
-            table.insert(mappings[targetName], {
-                quest = questTitle, questId = questId, objective = activeObj.objective,
-                current = activeObj.current, total = activeObj.total,
-                targetId = target.targetID, itemId = target.originKind == "I" and target.originID or nil,
-                targetType = target.originKind == "I" and (target.targetKind == "O" and "O" or "I") or target.targetKind
-            })
-        end
-
-        for questId, active in pairs(activeQuestIds) do
-            local currentQuestId, current = questId, active
-            local GetObjectives = pfQuestHearthDB.GetQuestObjectiveSummaryAsync or pfQuestHearthDB.GetQuestTargetsAsync
-            GetObjectives(pfQuestHearthDB, currentQuestId, function(records, err)
-                if not err and records then
-                    local seen = {}
-                    for _, target in ipairs(records) do
-                        if target.phase == "obj" and (target.targetKind == "U" or target.targetKind == "O") and target.title then
-                            for _, activeObj in ipairs(current.objectives) do
-                                local matches = pfDatabase:ObjectiveMatchesTarget(activeObj, target)
-                                local key = target.title .. ":" .. activeObj.objective
-                                if matches and not seen[key] then
-                                    seen[key] = true
-                                    StoreMapping(target.title, currentQuestId, current.title, activeObj, target)
-                                end
-                            end
-                        end
-                    end
-                end
-                pending = pending - 1
-                if pending == 0 then
-                    myQuestMappings = mappings
-                    if onComplete then onComplete() end
-                end
-            end)
-        end
+    -- Fill a new table and swap it in at the end, so that tooltips never see a
+    -- half-built one and two overlapping rebuilds can't mix their entries.
+    local mappings = {}
+    local pending = 0
+    for _ in pairs(activeQuestIds) do pending = pending + 1 end
+    if pending == 0 then
+        myQuestMappings = mappings
+        if onComplete then onComplete() end
         return
     end
 
-    for questId, localizedData in pairs(pfDB["quests"]["enUS"]) do
-        local questTitle = localizedData["T"]
+    local function StoreMapping(targetName, questId, questTitle, activeObj, target)
+        mappings[targetName] = mappings[targetName] or {}
+        table.insert(mappings[targetName], {
+            quest = questTitle, questId = questId, objective = activeObj.objective,
+            current = activeObj.current, total = activeObj.total,
+            targetId = target.targetID, itemId = target.originKind == "I" and target.originID or nil,
+            targetType = target.originKind == "I" and (target.targetKind == "O" and "O" or "I") or target.targetKind
+        })
+    end
 
-        if questTitle and activeQuests[questTitle] then
-            local questData = pfDB["quests"]["data"][questId]
-            if questData and questData["obj"] then
-                if questData["obj"]["U"] then
-                    for _, unitId in pairs(questData["obj"]["U"]) do
-                        if pfDB["units"] and pfDB["units"]["enUS"] and pfDB["units"]["enUS"][unitId] then
-                            local targetName = pfDB["units"]["enUS"][unitId]
-
-                            for _, activeObj in ipairs(activeQuests[questTitle]) do
-                                local objNameBase = string.gsub(activeObj.objective, " slain$", "")
-                                objNameBase = string.gsub(objNameBase, " killed$", "")
-                                if objNameBase == targetName or string.find(activeObj.objective, targetName, 1, true) then
-                                    if not myQuestMappings[targetName] then
-                                        myQuestMappings[targetName] = {}
-                                    end
-
-                                    local found = false
-                                    for _, data in ipairs(myQuestMappings[targetName]) do
-                                        if data.quest == questTitle and data.objective == activeObj.objective then
-                                            data.current = activeObj.current
-                                            data.total = activeObj.total
-                                            data.questId = questId
-                                            data.targetId = unitId
-                                            data.targetType = "U"
-                                            found = true
-                                            break
-                                        end
-                                    end
-
-                                    if not found then
-                                        table.insert(myQuestMappings[targetName], {
-                                            quest = questTitle,
-                                            questId = questId,
-                                            objective = activeObj.objective,
-                                            current = activeObj.current,
-                                            total = activeObj.total,
-                                            targetId = unitId,
-                                            targetType = "U"
-                                        })
-                                    end
-                                end
-                            end
-                        end
-                    end
-                end
-
-                if questData["obj"]["I"] then
-                    for _, itemId in pairs(questData["obj"]["I"]) do
-                        local itemName = nil
-                        if pfDB["items"] and pfDB["items"]["enUS"] and pfDB["items"]["enUS"][itemId] then
-                            itemName = pfDB["items"]["enUS"][itemId]
-                        end
-
-                        if pfDB["items"] and pfDB["items"]["data"] and pfDB["items"]["data"][itemId] then
-                            local itemData = pfDB["items"]["data"][itemId]
-
-                            if itemData["U"] then
-                                for unitId, dropRate in pairs(itemData["U"]) do
-                                    if pfDB["units"] and pfDB["units"]["enUS"] and pfDB["units"]["enUS"][unitId] then
-                                        local npcName = pfDB["units"]["enUS"][unitId]
-
-                                        for _, activeObj in ipairs(activeQuests[questTitle]) do
-                                            if itemName and string.find(activeObj.objective, itemName, 1, true) then
-                                                if not myQuestMappings[npcName] then
-                                                    myQuestMappings[npcName] = {}
-                                                end
-
-                                                local found = false
-                                                for _, data in ipairs(myQuestMappings[npcName]) do
-                                                    if data.quest == questTitle and data.objective == activeObj.objective then
-                                                        data.current = activeObj.current
-                                                        data.total = activeObj.total
-                                                        data.questId = questId
-                                                        data.targetId = unitId
-                                                        data.itemId = itemId
-                                                        data.targetType = "I"
-                                                        found = true
-                                                        break
-                                                    end
-                                                end
-
-                                                if not found then
-                                                    table.insert(myQuestMappings[npcName], {
-                                                        quest = questTitle,
-                                                        questId = questId,
-                                                        objective = activeObj.objective,
-                                                        current = activeObj.current,
-                                                        total = activeObj.total,
-                                                        targetId = unitId,
-                                                        itemId = itemId,
-                                                        targetType = "I"
-                                                    })
-                                                end
-                                            end
-                                        end
-                                    end
-                                end
-                            end
-
-                            if itemData["O"] then
-                                for objectId, dropRate in pairs(itemData["O"]) do
-                                    if pfDB["objects"] and pfDB["objects"]["enUS"] and pfDB["objects"]["enUS"][objectId] then
-                                        local objName = pfDB["objects"]["enUS"][objectId]
-
-                                        for _, activeObj in ipairs(activeQuests[questTitle]) do
-                                            if itemName and string.find(activeObj.objective, itemName, 1, true) then
-                                                if not myQuestMappings[objName] then
-                                                    myQuestMappings[objName] = {}
-                                                end
-
-                                                local found = false
-                                                for _, data in ipairs(myQuestMappings[objName]) do
-                                                    if data.quest == questTitle and data.objective == activeObj.objective then
-                                                        data.current = activeObj.current
-                                                        data.total = activeObj.total
-                                                        data.questId = questId
-                                                        data.targetId = objectId
-                                                        data.itemId = itemId
-                                                        data.targetType = "O"
-                                                        found = true
-                                                        break
-                                                    end
-                                                end
-
-                                                if not found then
-                                                    table.insert(myQuestMappings[objName], {
-                                                        quest = questTitle,
-                                                        questId = questId,
-                                                        objective = activeObj.objective,
-                                                        current = activeObj.current,
-                                                        total = activeObj.total,
-                                                        targetId = objectId,
-                                                        itemId = itemId,
-                                                        targetType = "O"
-                                                    })
-                                                end
-                                            end
-                                        end
-                                    end
-                                end
+    for questId, active in pairs(activeQuestIds) do
+        local currentQuestId, current = questId, active
+        pfQuestHearthDB:GetQuestObjectiveSummaryAsync(currentQuestId, function(records, err)
+            if not err and records then
+                local seen = {}
+                for _, target in ipairs(records) do
+                    if target.phase == "obj" and (target.targetKind == "U" or target.targetKind == "O") and target.title then
+                        for _, activeObj in ipairs(current.objectives) do
+                            local matches = pfDatabase:ObjectiveMatchesTarget(activeObj, target)
+                            local key = target.title .. ":" .. activeObj.objective
+                            if matches and not seen[key] then
+                                seen[key] = true
+                                StoreMapping(target.title, currentQuestId, current.title, activeObj, target)
                             end
                         end
                     end
                 end
             end
-        end
+            pending = pending - 1
+            if pending == 0 then
+                myQuestMappings = mappings
+                if onComplete then onComplete() end
+            end
+        end)
     end
-    if onComplete then onComplete() end
 end
 
 local function CaptureMyQuestData(targetKey, questTitle, objectiveText, current, total)
@@ -416,22 +259,6 @@ RenderPartyQuestPins = function()
                                 item = item,
                                 QTYPE = qtype,
                             })
-                        end
-                    elseif pfDatabase and pfDatabase.SearchMobID and pfDatabase.SearchObjectID then
-                        -- Static-fallback data (HDB provider unavailable): targetId
-                        -- came from the legacy pfDB tables, so the legacy lookup is
-                        -- the correct (and only) way to resolve it, and it already
-                        -- returns every known spawn coordinate for that target.
-                        local meta = {
-                            addon = "PFPARTY",
-                            quest = data.quest,
-                            questid = data.questId,
-                        }
-
-                        if data.targetType == "U" then
-                            pfDatabase:SearchMobID(data.targetId, meta)
-                        elseif data.targetType == "O" then
-                            pfDatabase:SearchObjectID(data.targetId, meta)
                         end
                     end
                 end
@@ -740,138 +567,8 @@ local function ProcessQuestData(sender, message)
                     objectiveText = "Quest Objective"
                 end
 
-                if ProcessHDBPartyEntry(sender, targetType, targetId, questId, current, total, objectiveText) then
-                    -- HearthDB resolves both the quest title and every matching
-                    -- source name asynchronously; no loaded Lua tables needed.
-                else
-                local questTitle = nil
-                if pfDB and pfDB["quests"] and pfDB["quests"]["enUS"] and pfDB["quests"]["enUS"][questId] then
-                    questTitle = pfDB["quests"]["enUS"][questId]["T"]
-                end
-
-                if not questTitle then
-                elseif targetType == "I" then
-                    if pfDB and pfDB["items"] and pfDB["items"]["data"] and pfDB["items"]["data"][targetId] then
-                        local itemData = pfDB["items"]["data"][targetId]
-
-                        if itemData["U"] then
-                            for unitId in pairs(itemData["U"]) do
-                                if pfDB["units"] and pfDB["units"]["enUS"] and pfDB["units"]["enUS"][unitId] then
-                                    local npcName = pfDB["units"]["enUS"][unitId]
-
-                                    partyQuestData[sender] = partyQuestData[sender] or {}
-                                    partyQuestData[sender][npcName] = partyQuestData[sender][npcName] or {}
-
-                                    local found = false
-                                    for _, data in ipairs(partyQuestData[sender][npcName]) do
-                                        if data.quest == questTitle then
-                                            data.objective = objectiveText
-                                            data.current = current
-                                            data.total = total
-                                            data.questId = questId
-                                            data.targetId = unitId
-                                            data.targetType = "U"
-                                            data.itemId = targetId
-                                            found = true
-                                            break
-                                        end
-                                    end
-
-                                    if not found then
-                                        table.insert(partyQuestData[sender][npcName], {
-                                            quest = questTitle,
-                                            objective = objectiveText,
-                                            current = current,
-                                            total = total,
-                                            questId = questId,
-                                            targetId = unitId,
-                                            targetType = "U",
-                                            itemId = targetId
-                                        })
-                                    end
-                                end
-                            end
-                        end
-
-                        if itemData["O"] then
-                            for objectId in pairs(itemData["O"]) do
-                                if pfDB["objects"] and pfDB["objects"]["enUS"] and pfDB["objects"]["enUS"][objectId] then
-                                    local objName = pfDB["objects"]["enUS"][objectId]
-
-                                    partyQuestData[sender] = partyQuestData[sender] or {}
-                                    partyQuestData[sender][objName] = partyQuestData[sender][objName] or {}
-
-                                    local found = false
-                                    for _, data in ipairs(partyQuestData[sender][objName]) do
-                                        if data.quest == questTitle then
-                                            data.objective = objectiveText
-                                            data.current = current
-                                            data.total = total
-                                            data.questId = questId
-                                            data.targetId = objectId
-                                            data.targetType = "O"
-                                            data.itemId = targetId
-                                            found = true
-                                            break
-                                        end
-                                    end
-
-                                    if not found then
-                                        table.insert(partyQuestData[sender][objName], {
-                                            quest = questTitle,
-                                            objective = objectiveText,
-                                            current = current,
-                                            total = total,
-                                            questId = questId,
-                                            targetId = objectId,
-                                            targetType = "O",
-                                            itemId = targetId
-                                        })
-                                    end
-                                end
-                            end
-                        end
-                    end
-                else
-                    local targetName = nil
-                    if targetType == "U" and pfDB["units"] and pfDB["units"]["enUS"] then
-                        targetName = pfDB["units"]["enUS"][targetId]
-                    elseif targetType == "O" and pfDB["objects"] and pfDB["objects"]["enUS"] then
-                        targetName = pfDB["objects"]["enUS"][targetId]
-                    end
-
-                    if targetName then
-                        partyQuestData[sender] = partyQuestData[sender] or {}
-                        partyQuestData[sender][targetName] = partyQuestData[sender][targetName] or {}
-
-                        local found = false
-                        for _, data in ipairs(partyQuestData[sender][targetName]) do
-                            if data.quest == questTitle then
-                                data.objective = objectiveText
-                                data.current = current
-                                data.total = total
-                                data.questId = questId
-                                data.targetId = targetId
-                                data.targetType = targetType
-                                found = true
-                                break
-                            end
-                        end
-
-                        if not found then
-                            table.insert(partyQuestData[sender][targetName], {
-                                quest = questTitle,
-                                objective = objectiveText,
-                                current = current,
-                                total = total,
-                                questId = questId,
-                                targetId = targetId,
-                                targetType = targetType
-                            })
-                        end
-                    end
-                end
-                end
+                -- Resolves the quest title and every matching source by itself
+                ProcessHDBPartyEntry(sender, targetType, targetId, questId, current, total, objectiveText)
             end
         end
     end
@@ -1211,34 +908,14 @@ configExtenderFrame:SetScript("OnEvent", function()
         QueueMappingRefresh(true, true)
     end
 
-    local timer = 0
-    local rebuildRetries = 0
+    this:UnregisterAllEvents()
+    -- After the hooks of other addons, so that this one wraps them
+    local frames = 0
     this:SetScript("OnUpdate", function()
-        timer = timer + 1
-
-        if rebuildRetries < 50 and (not pfDB or not pfDB["quests"] or not pfDB["quests"]["data"]) then
-            if math.mod(timer, 5) == 0 then
-                rebuildRetries = rebuildRetries + 1
-                if pfDB and pfDB["quests"] and pfDB["quests"]["data"] then
-                    RebuildQuestMappings(function()
-                        if GetNumPartyMembers() > 0 then
-                            SendAddonMessage("PFQT_SYNC", "1", "PARTY")
-                            ShareQuestData(true)
-                        end
-                        RenderPartyQuestPins()
-                    end)
-                end
-            end
-        end
-
-        if timer > 10 then
-            if HookPfQuestTooltip() then
-                this:SetScript("OnUpdate", nil)
-                this:UnregisterAllEvents()
-            elseif timer > 300 then
-                this:SetScript("OnUpdate", nil)
-                this:UnregisterAllEvents()
-            end
+        frames = frames + 1
+        if frames > 10 then
+            this:SetScript("OnUpdate", nil)
+            HookPfQuestTooltip()
         end
     end)
 end)
