@@ -117,12 +117,14 @@ pfQuest.route.arrow:SetScript("OnUpdate", function()
 
     -- Respect the setting before the Turtle corpse-arrow branch can update
     -- the arrow texture or make the frame visible again.
-    if pfQuest_config["arrow"] ~= "1" then
+    -- A waypoint or a guard's directions show the arrow without it.
+    local enabled = pfQuest_config["arrow"] == "1"
+    if not enabled and not pfQuest.route.guideTarget then
         this:Hide()
         return
     end
 
-    local isCurrentlyDead = UnitIsDead("player") or UnitIsGhost("player")
+    local isCurrentlyDead = enabled and (UnitIsDead("player") or UnitIsGhost("player"))
 
     if isCurrentlyDead then
         if not wasDeadLastFrame then
