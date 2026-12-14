@@ -1,37 +1,83 @@
-# pfQuest-turtle-HDB
+# pfQuest-turtle, ClassicAPI edition
 
-> **ClassicAPI edition.** This is a fork of [rivi-s/pfQuest-turtle-HDB](https://github.com/rivi-s/pfQuest-turtle-HDB) that requires the [ClassicAPI](https://github.com/brues-code/ClassicAPI) DLL as well as HearthDB. `main` mirrors upstream; the changes are on the `classicapi` branch. Please report problems with this edition here, not to the original author.
+Turtle WoW quests, maps and extra features for [pfQuest](https://github.com/KameleonUK/pfQuest-HDB), the quest helper for World of Warcraft 1.12.1. Its database covers both the original game and Turtle WoW's own content, in English.
 
-Turtle WoW and RavenCraft quests, maps, and interface additions for pfQuest-HDB. Its combined English SQLite database includes Vanilla and Turtle content.
+It is a fork of [rivi-s/pfQuest-turtle-HDB](https://github.com/rivi-s/pfQuest-turtle-HDB), rebuilt on the ClassicAPI DLL.
 
-HDB requests data as needed instead of loading the full gameplay database into Lua at login. Queries run asynchronously, but result decoding, map work, and garbage collection can still cause pauses. First-time results may arrive after a short delay and are cached for the session.
+## Requirements
+
+**This edition does not work without ClassicAPI.** You need:
+
+| Requirement | Notes |
+| --- | --- |
+| World of Warcraft 1.12.1 client | Made for Turtle WoW |
+| **[ClassicAPI](https://github.com/brues-code/ClassicAPI)** DLL | Use a recent version. If a function is missing, the addon stays off and lists what it needs at login. |
+| [HearthDB](https://github.com/rivi-s/HearthDB) DLL | Opens the quest database |
+
+Neither DLL is included. If you don't want to use ClassicAPI, use the original edition: [pfQuest-HDB](https://github.com/rivi-s/pfQuest-HDB) and [pfQuest-turtle-HDB](https://github.com/rivi-s/pfQuest-turtle-HDB).
 
 ## Install
 
-You need a 1.12.1 client with the [ClassicAPI](https://github.com/brues-code/ClassicAPI) and [HearthDB](https://github.com/rivi-s/HearthDB) DLLs. Neither is included.
-
-1. Download the zip from the **[latest release of this edition](https://github.com/KameleonUK/pfQuest-turtle-HDB/releases)**. It contains both addons and the ready-made SQLite database. GitHub's own source archives don't contain the database.
+1. Download the zip from the **[latest release](https://github.com/KameleonUK/pfQuest-turtle-HDB/releases)**. It contains pfQuest, pfQuest-turtle and the ready-made database. GitHub's "Download ZIP" button and source archives don't contain the database.
 2. Close the game. Delete the old `pfQuest` and `pfQuest-turtle` folders from `Interface/AddOns` and extract the zip there. Your settings in `WTF` are kept.
 3. Start the game and type `/pfqhdb` to check that the database opened.
 
-Don't install the original edition's packages over this one.
+Don't install the original edition's packages over this one. If something doesn't work, see the [troubleshooting guide](https://github.com/KameleonUK/pfQuest-HDB/blob/classicapi/SUPPORT.md).
 
-Read the [setup, updating, troubleshooting, and hitch-capture guide](https://github.com/rivi-s/pfQuest-HDB/blob/main/SUPPORT.md). The [regular edition](https://github.com/rivi-s/pfQuest-turtle) uses Lua data and needs no HearthDB DLL.
+## What this edition adds and improves
 
-## Features and reports
+### Automatic questing (off by default)
+- Accepts and hands in quests. The option to skip low-level ones works at every NPC.
+- Accepts quests that party members share, and joins escorts they start.
+- Never picks a reward for you, pays gold or donates cloth. Hold Shift to do everything by hand.
 
-Quest objectives and turn-ins appear on the world map and minimap. Settings are under Game Menu > AddOn Options > pfQuest (or `/db config`). Use `/db show` for the browser, `/db journal` for the journal, and `/pfqhdb` for provider status. The extension also supplies Turtle map additions, nameplate objectives, party progress, and loot panels.
+### Nameplates and tooltips
+- Quest icons appear together with the nameplate and are matched by creature ID, so shortened or shared names don't matter.
+- Party progress on creature tooltips is also matched by ID.
 
-[Report an issue](https://github.com/rivi-s/pfQuest-turtle-HDB/issues) with addon/DLL versions, quest or entity ID, character level/faction, map name, coordinates, and whether the problem affects an offer, objective, or turn-in. Use the [report checklist](https://github.com/rivi-s/pfQuest-HDB/blob/main/SUPPORT.md#report-a-problem) for details.
+### More
+- Party announcements contain clickable quest and item links.
+- The rare loot window loads missing icons from the server, and its filters work in every language.
+- The arrow to your corpse also works without an active route.
 
-## Project status
+### From pfQuest, in the same download
 
-Maintenance focuses on occasional database corrections and reported bugs. Updates have no fixed schedule. Compatibility with Raven's Classic Era 1.14 client is unverified; work on that port is paused. These packages target the existing 1.12 client.
+#### Waypoints and the arrow
+- Set a waypoint with `/way 45 62`, `/way Duskwood 45 62`, Ctrl+click on the map, or by clicking a map link in chat.
+- The arrow leads to it, shows the distance in yards, and also works from a neighboring zone.
+- Share a waypoint in chat with `/way share`.
+- Ask a city guard for directions and the arrow leads you there.
+- The arrow and the minimap markers keep working while you browse another map.
 
-## Build from source
+#### Quests and objectives
+- Quests, objectives, creatures and objects are recognized by ID. This fixes mix-ups between quests, creatures or objects that share a name.
+- On Turtle WoW, the server's list of completed quests is added to your history. Nothing is removed from it.
+- Tooltips on the tracker and map icons show which nearby group members are on the same quest, even if they don't use pfQuest.
 
-Generated SQLite files belong in install bundles, not source history. See [HDB.md](HDB.md) and [provider build details](provider/README.md) for database generation and layout.
+#### Settings and interface
+- All settings are in **Game Menu > AddOn Options > pfQuest**. They apply as you change them and can be found with the window's search.
+- Explored areas and visited cities are remembered between sessions.
+- Missing item names and colors in the database browser are requested from the server.
+- Right-click the minimap button to open the settings.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `/db config` | Opens the settings |
+| `/db show` | Opens the database browser |
+| `/db journal` | Opens the quest journal |
+| `/db query` | Adds the server's completed quests to your history (Turtle WoW) |
+| `/way` | Lists the waypoint commands |
+| `/db` | Lists all commands |
+| `/db debug` | Lists the troubleshooting commands |
+
+## Development
+
+The `classicapi` branch holds this edition, and `main` mirrors the original project. The database file isn't in the source; see [HDB.md](HDB.md) and the [provider notes](provider/README.md) for how it is built.
 
 ## Credits
 
-Original pfQuest authors: Shagu and txtsd. Original Turtle extension: Shagu, with contributors listed in the addon TOC. Rivi maintains these forks and contributes features, database corrections, and HearthDB integration.
+pfQuest was created by Shagu and txtsd, and the Turtle extension by Shagu and the contributors listed in its TOC file. Rivi maintains the [HearthDB edition](https://github.com/rivi-s/pfQuest-HDB) this one is based on, including its database. Heallios maintains the ClassicAPI edition. Please don't report problems with this edition to the original authors.
+
+Released under the [MIT License](LICENSE).
